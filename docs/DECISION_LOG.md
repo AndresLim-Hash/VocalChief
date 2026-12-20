@@ -1,0 +1,32 @@
+# VocalChief — Registro de decisiones
+
+Formato: `ID · fecha · fase · decisión · motivo · estado`.
+Estados: **Confirmada** (la ha decidido el usuario), **Recomendada** (es mi propuesta y está pendiente de validar), **Revisable** (se revisará con datos en una etapa posterior).
+
+## Fase Cero (20-12-2026)
+
+| ID | Decisión | Motivo | Estado |
+|----|----------|--------|--------|
+| D-001 | El proyecto es un repo git independiente en `H:\Proyectos de IA\VocalChief`, con su propia copia de JUCE y clap-juce-extensions fijada a una versión. | Aísla el proyecto de ReAnima y apeSCape. El código que se reutilice se copia y se documenta. | Confirmada |
+| D-002 | ReAnima y apeSCape son **solo de lectura** para este proyecto. | Protege los productos existentes (sección 22). | Confirmada |
+| D-003 | El agente tiene autonomía total dentro de la carpeta de VocalChief y hace commits frecuentes. Antes de borrar archivos o reescribir el historial pide permiso. | Agilidad sin perder recuperabilidad. | Confirmada |
+| D-004 | La revisión se hace con el **informe de etapa** de la sección 19. Las demás puertas (builds, demos de audio, ramas) se incluyen cuando aportan evidencia, sin ser obligatorias. | Preferencia del usuario. | Confirmada |
+| D-005 | Producto de **uso interno y cerrado**, sin distribución comercial por ahora. | Preferencia del usuario. Esto permite licencias abiertas, GPL incluida. Hay que documentar qué dependencias impedirían pasar a uso comercial más adelante. | Confirmada |
+| D-006 | Solo tecnología **gratuita o abierta**. Si una opción de pago tiene una ventaja demostrada, se propone antes de adoptarla. | Preferencia del usuario. | Confirmada |
+| D-007 | Latencia añadida en LIVE **≤ 10 ms**, sin contar el buffer de la interfaz. Referencia: 48 kHz / 128 muestras. | Monitorización cómoda para el cantante. Se medirá en la Etapa 4. | Confirmada (revisable con datos) |
+| D-008 | Hardware mínimo: **gama media de 2021 en adelante**. Windows: i5 de 11.ª gen / Ryzen 5 5600 con 16 GB. Mac: M1 con 16 GB. | Equilibrio entre alcance y calidad. | Confirmada |
+| D-009 | Orden de plataformas: **Windows VST3 + Standalone → CLAP → macOS (AU/VST3/CLAP)**. | Desarrollo en Windows. CLAP se obtiene con clap-juce-extensions. Para Mac se seguirá el flujo de ReAnima (`COMPILAR_EN_MAC.md`): yo preparo y el usuario compila. | Confirmada |
+| D-010 | Entrada de la Lead Vocal **mono por defecto**, aceptando pistas estéreo (se suman a mono para el análisis). | Es lo que menos fricción da en los DAW. | Confirmada |
+| D-011 | La Lead Vocal pasa **intacta**: no se corrige su afinación. La corrección de la lead queda como posible función futura. | Mantiene el foco del producto. | Confirmada |
+| D-012 | En STUDIO / HQ se hacen **las dos cosas**: tiempo real HQ con latencia reportada al DAW y calidad superior en el render offline cuando el host lo indique. | Máxima calidad sin perder la escucha en tiempo real. | Confirmada |
+| D-013 | Jerarquía por defecto de las fuentes armónicas, configurable: **Manual > MIDI > Progresión > Auto**. | Las correcciones del usuario siempre ganan y la detección automática rellena los huecos. | Confirmada |
+| D-014 | El editor de progresiones empieza con un **timeline de acordes** (nombre + duración). El piano roll se añadirá después si aporta. | Base sencilla y útil. | Confirmada |
+| D-015 | MIDI directo: **canales 1–4 = voces 1–4**. Como alternativa, en un solo canal las notas se reparten por altura. | Cubre el uso en estudio y en directo con un solo teclado. | Confirmada |
+| D-016 | **4 alternativas** de armonización por acorde. | Variedad suficiente sin hacer lenta la comparación de oído. | Confirmada |
+| D-017 | Edición manual **escalonada**. En v1: bloquear o forzar la nota de una voz por acorde, cambiarla de octava, mute y solo. Más adelante, un editor de notas completo. | Primero la automatización inteligente; la edición avanzada después. | Confirmada |
+| D-018 | El idioma de la UI es el mismo que en ReAnima y apeSCape: **español, con términos técnicos de audio en inglés** (LIVE, STUDIO, STEMS, Lead Vocal, Sidechain…). | Comprobado en el código de ambos plugins. | Confirmada |
+| D-019 | El banco de pruebas vocal se construye **solo con datasets abiertos** (candidatos: VocalSet, MIR-1K, NUS-48E, otros por investigar). | Preferencia del usuario. Hay que verificar en la Etapa 1 las licencias y la cobertura de registros y géneros. | Confirmada |
+| D-020 | El sistema de diseño se obtiene **analizando ReAnima y apeSCape** (código, DESIGN.md, builds). No hay elementos obligatorios previos. | Preferencia del usuario. | Confirmada |
+| D-021 | Toolchain prevista (la misma que en los proyectos hermanos): C++ / JUCE / CMake + Ninja / MSVC de VS Build Tools 2026. | Ya está instalada y probada. La comparación con alternativas se hará en la Etapa 3. | Recomendada (revisable en Etapa 3) |
+| D-022 | Frecuencias de muestreo de referencia: 44.1 y 48 kHz como principales, con soporte hasta 96 kHz. Buffers de prueba: 32, 64, 128, 256 y 512. | Decisión técnica delegada. | Recomendada |
+| D-023 | Versionado: git con commits por tarea, **tag por etapa validada** (`v0.N-etapaN`) y rama `experimental/*` para pruebas de concepto. | Cubre el requisito de versiones estables y experimentales separadas (sección 22). | Recomendada |
