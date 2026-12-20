@@ -44,3 +44,27 @@ Origen de todas ellas: `reports/VocalChief investigación Etapa 1.md`, §5.
 | D-028 | D-009 | **Adelantar la prueba de host (PoC-9)** al inicio de la Etapa 4. Incluye Logic con `aumf` y los DAW Reaper, Bitwig y Studio One. | El enrutado de MIDI a un efecto y la multisalida condicionan el diseño de buses desde el principio. | Confirmada (21-12-2026) |
 | D-029 | D-010/D-015 | En CLAP **no declarar *in-place*** el par de puertos mono→estéreo. El MIDI se trata como fuente "frágil": habrá una guía de enrutado por DAW y la progresión quedará como respaldo visible. | Fallo conocido de `clap-validator` y problemas documentados de MIDI hacia efectos en Cubase, Ableton y FL. | Confirmada (21-12-2026) |
 | D-030 | D-021 | Mantener JUCE en su licencia gratuita **Starter**. Fijar la versión, resolviendo la discrepancia 9.0.4/9.0.7 y comprobando el soporte en clap-juce-extensions. Añadir un **preset de compilación con Clang** para RealtimeSanitizer (RTSan), que MSVC no soporta. | Verificación de RT-safety. | Confirmada (21-12-2026) |
+
+## Etapa 2: validada por el usuario (21-12-2026)
+Las decisiones de producto P-1 a P-5 de `PRODUCT_REQUIREMENTS.md` §9 se aceptan tal como se recomendaron.
+
+## Etapa 3: registro de decisiones de arquitectura (21-12-2026), pendientes de aprobación
+
+| ID | Decisión | Motivo | Estado |
+|----|----------|--------|--------|
+| D-031 | Tres capas: `src/core` (C++20 sin JUCE), `src/plugin` (adaptador JUCE) y `src/ui`. ML opcional en `src/ml`. | Núcleo testable y portable; es el patrón de apeSCape. | Propuesta |
+| D-032 | **JUCE 9.0.4 y clap-juce-extensions** como submódulos git, fijados a los mismos commits que apeSCape. | La combinación ya está verificada: compila y Reaper la carga. Resuelve la duda de versión de D-030. | Propuesta |
+| D-033 | Seis hilos: audio, reconocimiento, compositor, ML (pool de anira), mensajes y carga. El hilo de audio solo hace trabajo acotado. | RNF-08; prioridades por hilo, como en ReAnima 0.9.1. | Propuesta |
+| D-034 | Comunicación sin bloqueo: `SpscFifo` propio y `SnapshotExchange` (puntero atómico). Los snapshots viejos se liberan en el hilo de mensajes. | Sin bloqueos ni liberaciones de memoria en el audio, y sin dependencia externa. | Propuesta |
+| D-035 | El `Arrangement` es inmutable y se recalcula de forma determinista. Solo se guardan las selecciones y las notas fijadas; la humanización usa semillas por evento y voz. | RF-PRE-02 y RF-ALT-03. | Propuesta |
+| D-036 | **LIVE reporta latencia 0**: la lead sale sin retardo y las armonías llegan entre 10 y 15 ms más tarde. Hay una opción "Alinear lead". | Resuelve el riesgo R-2 de la Fase Cero. El retardo queda dentro de la asincronía natural de un coro (10–95 ms medidos). | Propuesta |
+| D-037 | STUDIO reporta una latencia fija `L_studio`, cuyo valor se fijará tras la PoC-4. El cambio de modo o tesitura se aplica desde el hilo de mensajes con el transporte parado. El bypass compensa la latencia. | D-025; lecciones de apeSCape. | Propuesta |
+| D-038 | Buses: Main In mono/estéreo, Sidechain opcional, Main Out estéreo y H1–H4 auxiliares en estéreo. En STEMS, Main Out lleva la lead; si los auxiliares no están activos, se usa MIX y se avisa. | RF-OUT-01 a 03. | Propuesta |
+| D-039 | MIDI: bus de eventos en VST3, puerto de notas en CLAP y AU **`aumf`** (`kAudioUnitType_MusicEffect`), como en apeSCape. Sin emular CC con parámetros. | RF-MID-01; el precedente funciona en la familia. | Propuesta |
+| D-040 | ML detrás de la opción `VC_WITH_ML`, desactivada hasta validar la PoC-7/8. anira + ONNX Runtime (CPU). Los modelos van fuera del binario y se cargan al usarlos. Solo para el render de STUDIO. | D-008 y D-027; LIVE sin dependencias de ML. | Propuesta |
+| D-041 | Las herramientas de verificación siguen el patrón de la familia: CoreTests, HostTests, RtAllocCheck, ClickCheck, CpuBench, UiSnapshot, Reaper con Lua y el validador de Steinberg. | Están probadas en ReAnima y apeSCape. | Propuesta |
+| D-042 | **RTSan necesita Clang, que no está instalado.** Opción A: instalar el componente "C++ Clang tools for Windows" de VS Build Tools. Opción B: prescindir de RTSan y usar RtAllocCheck con revisión de código. | D-030; instalar herramientas requiere la decisión del usuario. | **Pendiente de decisión del usuario** |
+| D-043 | Dependencias de terceros en `third_party/` o como submódulos, con su LICENSE, inventariadas en `THIRD_PARTY.md`. La licencia (código y pesos) se verifica al importar cada una. | D-027. | Propuesta |
+| D-044 | UI en un lienzo fijo de 1200×780 escalable con proporción fija, con `Look.h` copiado de ReAnima (`f8f27c4`) y recortado. Colores H1–H4 = azul, verde, naranja y violeta, como las etapas de apeSCape. | `SHARED_DESIGN_SYSTEM.md`. | Propuesta |
+| D-045 | ESMUC Choir Dataset queda **excluido** mientras no aparezca su licencia. Vocadito y Dagstuhl se confirman en Zenodo al descargarlos. | D-026; la Etapa 3 no encontró la licencia de ESMUC. | Propuesta |
+| D-046 | Los validadores descargados (pluginval, clap-validator) solo se ejecutan con aprobación expresa del usuario, igual que en apeSCape. | Seguridad del entorno. | Propuesta |

@@ -1,6 +1,6 @@
 # INFORME DE ETAPA — Etapa 2: Definición del producto y especificaciones funcionales
 
-Fecha de cierre propuesta: 21-12-2026 · Estado: **pendiente de validación del usuario**
+Fecha de cierre: 21-12-2026 · Estado: **validada por el usuario**
 
 ## 1. Objetivos iniciales
 Convertir la investigación en una especificación de producto detallada. Entregables:

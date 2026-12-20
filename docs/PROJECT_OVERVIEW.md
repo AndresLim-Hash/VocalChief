@@ -4,7 +4,7 @@
 
 - Brief original: [`docs/source/VOCALCHIEF_master_prompt.docx`](source/VOCALCHIEF_master_prompt.docx). Es la fuente de los requisitos confirmados (sección 2 del brief).
 - Decisiones de la Fase Cero: [`DECISION_LOG.md`](DECISION_LOG.md).
-- Estado actual: **Etapa 1 validada. Etapa 2 (especificación) entregada y pendiente de validación**: `docs/PRODUCT_REQUIREMENTS.md` e informe en `docs/stage_reports/ETAPA_2_INFORME.md`. Aún no hay código.
+- Estado actual: **Etapas 0–2 validadas. Etapa 3 (arquitectura) entregada y pendiente de validación**; informe en `docs/stage_reports/ETAPA_3_INFORME.md`. Aún no hay código.
 
 ## Requisitos confirmados en el brief (resumen)
 

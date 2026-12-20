@@ -1,6 +1,6 @@
 # VocalChief — Especificación de producto y requisitos
 
-Versión 0.2 (Etapa 2), 21-12-2026 · Estado: **pendiente de validación del usuario**
+Versión 0.2 (Etapa 2), 21-12-2026 · Estado: **validada por el usuario** (P-1 a P-5 aceptadas según recomendación)
 
 Fuentes:
 - Brief original (`docs/source/`).
