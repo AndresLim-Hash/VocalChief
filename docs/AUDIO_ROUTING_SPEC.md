@@ -1,6 +1,6 @@
 # VocalChief — Especificación de audio, enrutado y latencia
 
-Versión 0.1 (Etapa 3), 21-12-2026 · Estado: **pendiente de validación**
+Versión 0.1 (Etapa 3), 21-12-2026 · Estado: **validada** (21-12-2026)
 
 ## 1. Formatos de audio
 - **Frecuencias de muestreo:** de 44,1 a 96 kHz; la referencia es 48 kHz (RNF-16). A 96 kHz el coste se duplica sin bajar la latencia en ms, porque el análisis se mide en periodos.

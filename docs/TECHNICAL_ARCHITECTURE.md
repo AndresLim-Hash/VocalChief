@@ -1,6 +1,6 @@
 # VocalChief — Arquitectura técnica
 
-Versión 0.1 (Etapa 3), 21-12-2026 · Estado: **pendiente de validación**
+Versión 0.1 (Etapa 3), 21-12-2026 · Estado: **validada** (21-12-2026)
 
 Implementa `PRODUCT_REQUIREMENTS.md` v0.2. Las decisiones de arquitectura están en `DECISION_LOG.md` (D-031 y siguientes); el enrutado y la latencia, en `AUDIO_ROUTING_SPEC.md`.
 

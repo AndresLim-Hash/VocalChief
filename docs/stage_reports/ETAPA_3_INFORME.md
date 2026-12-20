@@ -1,6 +1,6 @@
 # INFORME DE ETAPA — Etapa 3: Arquitectura técnica y selección de tecnologías
 
-Fecha de cierre propuesta: 21-12-2026 · Estado: **pendiente de validación del usuario**
+Fecha de cierre: 21-12-2026 · Estado: **validada por el usuario** (D-042 = instalar Clang; DAW objetivo = Ableton Live 12, D-047)
 
 ## 1. Objetivos iniciales
 Diseñar la arquitectura antes de implementar nada. Los entregables son:
