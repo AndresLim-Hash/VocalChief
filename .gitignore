@@ -2,3 +2,4 @@ build*/
 *.log
 .vs/
 data/
+poc_audio/

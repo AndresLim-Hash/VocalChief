@@ -95,3 +95,8 @@ target_link_libraries(VcHostTests
 
 enable_testing()
 add_test(NAME host COMMAND VcHostTests)
+
+# --- PoC-1/2/3: detector de F0, notas y PSOLA sobre voz sintética (núcleo sin JUCE).
+add_executable(VcPocVoice tests/poc/PocVoice.cpp)
+target_link_libraries(VcPocVoice PRIVATE vc_core)
+target_compile_options(VcPocVoice PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4>)

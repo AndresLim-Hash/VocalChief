@@ -70,3 +70,13 @@ Las decisiones de producto P-1 a P-5 de `PRODUCT_REQUIREMENTS.md` §9 se aceptan
 | D-046 | Los validadores descargados (pluginval, clap-validator) solo se ejecutan con aprobación expresa del usuario, igual que en apeSCape. | Seguridad del entorno. | Confirmada (21-12-2026) |
 
 | D-047 | **DAW objetivo: Ableton Live 12 Suite** (Windows). Reaper portable se mantiene solo como herramienta de prueba automatizada (Lua), no como objetivo de compatibilidad. Logic, FL Studio y Cubase quedan sin validar mientras no estén disponibles. | Respuesta del usuario (21-12-2026). | Confirmada |
+
+## Etapa 4: decisiones propuestas por las PoC (21-12-2026), pendientes de validación
+
+| ID | Decisión | Motivo | Estado |
+|----|----------|--------|--------|
+| D-048 | Detector F0 LIVE: NSDF/MPM con autocorrelación por FFT, CMND de YIN del mismo cálculo y **voto con continuidad y guarda de octava**. Una decisión cada 2,5 ms. Ventanas por registro: Grave ≥ D2 de 27,8 ms, Media ≥ A2 de 18,5 ms y Aguda ≥ E3 de 12,5 ms. | PoC-1: 100 % de RPA y ≤ 0,06 % de errores de octava con voz sintética; ~2 % de CPU. | Propuesta (método final pendiente de voz real) |
+| D-049 | Notas: mediana de 25 ms, sin decisión con más de 0,75 st de dispersión (portamento), umbral de 0,8 st adaptado al vibrato hasta 0,95 y espera de 60 ms sin voz. | PoC-2: 0 cambios espurios con vibrato de 40 y 80 c y 100 % de detección. | Propuesta |
+| D-050 | Shifter LIVE: **TD-PSOLA con marcas predictivas y granos incrementales** y un análisis compartido para 4 voces. Ganancia según el modelo de suma de granos parcialmente incoherentes. Elección de marca Causal o Nearest pendiente de escucha. | PoC-3: latencia de contenido ≤ 8,5 ms en los 3 registros; error mediano de afinación de 0,3–2 c; formantes conservados; 2,6 % de CPU con 4 voces. | Propuesta |
+| D-051 | **Ajuste de requisitos.** RNF-01 se endurece: ≤ 10 ms de latencia de audio **en los tres registros** (incluido Grave ≥ D2). RNF-02 pasa a depender del registro: ≤ 40 ms en Media y Aguda y ≤ 50 ms en Grave. | Las medidas de la PoC-3 lo permiten en RNF-01. En RNF-02, la ventana de 28 ms de Grave impide bajar de ~45 ms sin espurios. | **Pendiente de decisión del usuario** |
+| D-052 | El motor armónico limita las voces de salida a ≤ C6. | KI-002. | Propuesta |

@@ -8,8 +8,9 @@ Versión 0.1 (Etapa 3), 21-12-2026.
 | 0 Fase Cero | ✅ validada |
 | 1 Investigación | ✅ validada |
 | 2 Especificación | ✅ validada |
-| 3 Arquitectura | 🔶 entregada, pendiente de validación |
-| 4–13 | pendientes |
+| 3 Arquitectura | ✅ validada |
+| 4 PoC | 🔶 en curso: PoC-9 construida (falta la prueba en Ableton); PoC-1/2/3 medidas con voz sintética (falta voz real y escucha) |
+| 5–13 | pendientes |
 
 ## Etapa 4: pruebas de concepto (orden propuesto)
 
