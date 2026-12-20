@@ -1,0 +1,97 @@
+cmake_minimum_required(VERSION 3.22)
+
+# macOS: binario universal (Apple Silicon + Intel) desde macOS 11. Debe ir antes de project().
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
+
+project(VocalChief VERSION 0.0.9 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Runtime estático en Windows: los binarios no dependen de las DLL de Visual C++ (como apeSCape).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+option(VC_ASAN "Compilar con AddressSanitizer (carpeta de build aparte)" OFF)
+if(VC_ASAN AND MSVC)
+    add_compile_options(/fsanitize=address /Zi /Oy-)
+    add_link_options(/DEBUG /INCREMENTAL:NO)
+endif()
+
+add_subdirectory(external/JUCE)
+add_subdirectory(external/clap-juce-extensions EXCLUDE_FROM_ALL)
+
+# --- Núcleo: C++20 sin JUCE (D-031).
+add_library(vc_core INTERFACE)
+target_include_directories(vc_core INTERFACE src)
+
+# --- Plugin
+if(APPLE)
+    set(VC_FORMATS VST3 AU Standalone)
+else()
+    set(VC_FORMATS VST3 Standalone)
+endif()
+
+juce_add_plugin(VocalChief
+    COMPANY_NAME "Blackpanda"
+    BUNDLE_ID com.blackpanda.vocalchief
+    PLUGIN_MANUFACTURER_CODE Bpnd
+    PLUGIN_CODE Vchf
+    FORMATS ${VC_FORMATS}
+    PRODUCT_NAME "VocalChief"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    VST3_CATEGORIES Fx "Pitch Shift"
+    AU_MAIN_TYPE kAudioUnitType_MusicEffect   # aumf: efecto controlado por MIDI (D-039)
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+
+set(VC_PLUGIN_SOURCES
+    src/plugin/PluginProcessor.cpp
+    src/ui/PluginEditor.cpp)
+
+set(VC_JUCE_DEFS
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0   # solo notas: sin miles de parámetros de CC
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+target_sources(VocalChief PRIVATE ${VC_PLUGIN_SOURCES})
+target_compile_options(VocalChief PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+target_compile_definitions(VocalChief PUBLIC ${VC_JUCE_DEFS})
+target_link_libraries(VocalChief
+    PRIVATE
+        vc_core
+        juce::juce_audio_utils
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+# CLAP mediante el adaptador de la comunidad (JUCE 9.0.4 no trae CLAP propio).
+clap_juce_extensions_plugin(TARGET VocalChief
+    CLAP_ID "com.blackpanda.vocalchief"
+    CLAP_FEATURES audio-effect pitch-shifter mono stereo)
+
+# --- Pruebas de host: el plugin real sometido a lo que hacen los DAW (patrón de apeSCape, D-041).
+juce_add_console_app(VcHostTests PRODUCT_NAME "VcHostTests")
+target_sources(VcHostTests PRIVATE tests/HostTests.cpp ${VC_PLUGIN_SOURCES})
+target_compile_options(VcHostTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+target_compile_definitions(VcHostTests PRIVATE ${VC_JUCE_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 NOMINMAX
+    JucePlugin_Name="VocalChief" JucePlugin_VersionString="${PROJECT_VERSION}")
+target_link_libraries(VcHostTests
+    PRIVATE
+        vc_core
+        juce::juce_audio_utils
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+
+enable_testing()
+add_test(NAME host COMMAND VcHostTests)

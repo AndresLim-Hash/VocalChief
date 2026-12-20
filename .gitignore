@@ -1,4 +1,4 @@
 build*/
-external/
 *.log
 .vs/
+data/
