@@ -1,6 +1,6 @@
 # INFORME DE ETAPA — Etapa 1: Investigación científica, musical y tecnológica
 
-Fecha de cierre propuesta: 21-12-2026 · Estado: **pendiente de validación del usuario**
+Fecha de cierre: 21-12-2026 · Estado: **validada por el usuario** (D-024..D-030 aprobadas)
 
 ## 1. Objetivos iniciales
 Conocer el estado actual (diciembre de 2026) de las tecnologías necesarias para VocalChief, sin programar, y entregar lo siguiente:
