@@ -1,0 +1,137 @@
+// PoC-6: decisión LIVE (RF-HAR-01/07, RF-ALT-07). Greedy causal desde el voicing que suena, solo ante un cambio de nota
+// de la lead o de acorde. Apto para el hilo de audio: sin reservas, sin bloqueos, coste acotado.
+#pragma once
+
+#include "Voicing.h"
+
+#include <limits>
+
+namespace vc::harmony
+{
+class LiveHarmonizer
+{
+public:
+    void prepare (StyleId s, int nVoices, Tessitura t, Scale sc)
+    {
+        style = makeStyle (s);
+        for (int a = 0; a < 4; ++a)
+            profiles[(size_t) a] = makeProfile (style, (Alt) a, nVoices);
+        tess = t;
+        scale = sc;
+        altByChord.fill ((int8_t) -1);
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        current = {};
+        currentLead = -1;
+        chord = {};
+        lastEvaluated = 0;
+    }
+
+    void setScale (const Scale& s) noexcept { scale = s; }
+    void setDefaultAlternative (Alt a) noexcept { defaultAlt = a; }
+
+    /** RF-ALT-07: la selección se guarda por tipo de acorde (raíz y familia). */
+    void setAlternativeForChord (const Chord& c, Alt a) noexcept
+    {
+        if (c.valid())
+            altByChord[(size_t) chordKey (c)] = (int8_t) a;
+    }
+
+    /** Nuevo acorde (de cualquier fuente). Devuelve true si cambió el voicing. */
+    bool setChord (const Chord& c) noexcept
+    {
+        if (c == chord)
+            return false;
+        chord = c;
+        return currentLead >= 0 ? decide (currentLead, true) : false;
+    }
+
+    /** Nueva nota decidida de la lead (-1 = silencio: el voicing se conserva). Devuelve true si cambió el voicing. */
+    bool setLeadNote (int midi) noexcept
+    {
+        if (midi == currentLead)
+            return false;
+        if (midi < 0)
+        {
+            currentLead = -1;
+            return false;
+        }
+        return decide (midi, false);
+    }
+
+    const Voicing& voicing() const noexcept { return current; }
+    int candidatesEvaluated() const noexcept { return lastEvaluated; }
+    Alt activeAlternative() const noexcept
+    {
+        const int a = chord.valid() ? altByChord[(size_t) chordKey (chord)] : -1;
+        return a >= 0 ? (Alt) a : defaultAlt;
+    }
+
+private:
+    static int chordKey (const Chord& c) noexcept { return c.root * 9 + (int) c.family(); }
+
+    bool decide (int lead, bool chordChanged) noexcept
+    {
+        const int prevLead = currentLead;
+        currentLead = lead;
+        const Profile& p = profiles[(size_t) activeAlternative()];
+        EventCtx e;
+        e.chord = chord;
+        e.scale = scale;
+        e.lead = lead;
+        e.prevLead = prevLead;
+        const PcMask written = (PcMask) (chord.tones() | chord.writtenTensions());
+        const bool foreign = chord.valid() && ! has (written, lead);
+        // Nota ajena al acorde sin cambio de acorde: en estilos "pad" las voces se quedan si no chocan (RF-HAR-07).
+        if (! chordChanged && foreign && ! current.empty())
+        {
+            if (style.ornamentHold && compatibleWithLead (current, lead))
+            {
+                lastEvaluated = 0;
+                return false;
+            }
+            e.ornamental = ! style.ornamentHold;
+        }
+        float best = std::numeric_limits<float>::infinity();
+        Voicing arg;
+        const Voicing prev = current;
+        // Búsqueda acotada: cada voz a ±7 semitonos de su nota actual (coste ≤ 1 ms y sin saltos de más de una 5ª).
+        // Si no hay ningún voicing así, se repite sin acotar.
+        auto eval = [&] (const Voicing& v) {
+            float c = staticCost (p, e, v);
+            if (! prev.empty())
+                c += transitionCost (p, prev, prevLead >= 0 ? prevLead : lead, v, lead);
+            if (c < best || (c == best && v.n < arg.n))
+            {
+                best = c;
+                arg = v;
+            }
+        };
+        e.near = prev.empty() ? nullptr : &prev;
+        lastEvaluated = enumerateVoicings (p, e, tess, eval);
+        if (arg.empty() && e.near != nullptr)
+        {
+            e.near = nullptr;
+            lastEvaluated += enumerateVoicings (p, e, tess, eval);
+        }
+        if (arg.empty() || arg == current)
+            return false;
+        current = arg;
+        return true;
+    }
+
+    Style style;
+    std::array<Profile, 4> profiles;
+    Tessitura tess;
+    Scale scale;
+    Chord chord;
+    Voicing current;
+    int currentLead = -1;
+    int lastEvaluated = 0;
+    Alt defaultAlt = Alt::A;
+    std::array<int8_t, 12 * 9> altByChord {};
+};
+}

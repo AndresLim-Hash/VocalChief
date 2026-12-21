@@ -105,3 +105,9 @@ target_compile_options(VcPocVoice PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4>)
 add_executable(VcPocReal tests/poc/PocReal.cpp)
 target_link_libraries(VcPocReal PRIVATE vc_core)
 target_compile_options(VcPocReal PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
+
+# PoC-6: motor armónico (criterios 2 y 3, RNF-07). También es la primera prueba del núcleo de armonía (CoreTests).
+add_executable(VcPocHarmony tests/poc/PocHarmony.cpp)
+target_link_libraries(VcPocHarmony PRIVATE vc_core)
+target_compile_options(VcPocHarmony PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
+add_test(NAME harmony COMMAND VcPocHarmony)
