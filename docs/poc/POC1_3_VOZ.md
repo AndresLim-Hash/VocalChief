@@ -39,7 +39,7 @@ Rama `experimental/poc-1-3` (sale de `experimental/poc-9`). Fecha: 21-12-2026.
 - Lo mismo con vibrato de 80 c y con respiración a −16 dB.
 - Usar el registro Grave para una voz aguda también funciona, con más latencia.
 
-**Conclusión:** la mecánica cumple, y la CPU es despreciable. La elección del método y el cumplimiento de RNF-10 **quedan pendientes de voz real**.
+**Conclusión:** la mecánica cumple, y la CPU es despreciable. Con voz real (ver abajo) se elige Votado con umbral 0,97, y RNF-10 se cumple.
 
 ## PoC-2: notas
 **Diseño:**
@@ -93,15 +93,75 @@ La latencia se mide desde la mitad del portamento o desde el inicio del ataque, 
 2. **Bajo con saltos ascendentes de +7 o más:** la fundamental de salida baja unos 10 dB respecto al 2º armónico, así que la voz suena más delgada. El 5–8 % de las tramas se miden una octava arriba por este motivo. Se puede compensar con un realce de graves por intervalo, o pasar a la PoC-4 (shifter STUDIO e híbrido).
 3. +7 queda 2 dB por debajo del resto.
 
+## Validación con voz real (21-12-2026)
+Material:
+- **Vocadito**: 40 voces solistas, 13,6 min, 44,1 kHz, con F0 y notas anotadas. CC BY 4.0.
+- **Dagstuhl ChoirSet v1.2.3**: 8 cantantes de dos cuartetos SATB con **F0 anotada a mano**, 18,8 min, 22,05 kHz. Licencia CC BY-NC-SA 4.0, solo para evaluación interna.
+  - Se mide con el **micro de mano (DYN)**, que recoge diafonía de los demás cantantes.
+  - El micro de laringe (LRX) aparece solo como referencia; es una señal atípica.
+
+Tablas completas en [resultados_voz_real.md](resultados_voz_real.md).
+
+### PoC-1 con voz real
+**Ajuste hecho con estos datos:** el umbral de MPM pasa de 0,88 a **0,97**. Con 0,88, Vocadito tenía un 1,05 % de errores de octava, el 95 % hacia arriba y la mitad en una sola voz aguda.
+
+Barrido sobre el registro natural:
+
+| Método / umbral | Vocadito RPA · octava | Dagstuhl DYN RPA · octava |
+|---|---|---|
+| MPM 0,88 | 96,2 % · 1,00 % | 98,1 % · 0,22 % |
+| MPM 0,97 | 97,2 % · 0,25 % | 97,2 % · **0,83 %** (errores hacia abajo) |
+| Votado 0,88 | 96,1 % · 1,05 % | 98,1 % · 0,22 % |
+| **Votado 0,97 (adoptado)** | **97,1 % · 0,33 %** | **98,0 % · 0,29 %** |
+
+- **RNF-10 se cumple** en los dos conjuntos: RPA ≥ 90 % y errores de octava < 1 %. Con un umbral alto, el voto con continuidad evita los errores hacia abajo que sí tiene MPM solo. YIN solo es peor siempre. La peor pista queda en un 92 % de RPA.
+- **El registro importa:** "Grave para todas" sube los errores de octava (1,07 % en Vocadito y 0,95 % en Dagstuhl). El parámetro de registro (RF-AN-07) es necesario.
+- **Falsas alarmas de sonoridad:**
+  - En Vocadito, el 11 %, de las que el 85 % está a menos de 60 ms de voz anotada: son colas de nota.
+  - En Dagstuhl DYN, el 25 %, por diafonía: el 71 % está por debajo de −40 dBFS. **Una puerta a −40 dBFS las baja al 6,6 %**, con un 2 % menos de recall en voz muy suave. Debe ser un parámetro (D-054).
+- Con la voz sintética nada cambia con el umbral 0,97: sigue en 100 % de RPA.
+
+### PoC-2 con voz real (Vocadito, 2010 notas del anotador 1)
+- Se detecta el **95,2 % de las notas con ±1 semitono** y el 82,4 % con la nota exacta. La diferencia viene de cantantes desafinados y de cómo redondea el anotador.
+- Un 5,1 % de las decisiones no coincide con ninguna nota anotada.
+- Latencia de decisión:
+
+| Medida desde | Mediana | p75 | p90 |
+|---|---|---|---|
+| Inicio de nota anotado (incluye consonantes) | 51 ms | 90 ms | 157 ms |
+| Inicio de la sonoridad | 49 ms | 90 ms | 157 ms |
+| F0 ya a ±50 c de la nota | **40 ms** | 59 ms | 119 ms |
+
+→ La mediana cumple RNF-02 contada desde que la voz llega a la nota, pero **la cola es larga**. Probablemente se debe a notas que se acercan poco a poco o se mueven sin pasar el criterio de estabilidad. Se ajustará en la Etapa 5 (KI-006). El motor armónico no debe depender de esa cola: en LIVE puede usar la nota provisional y corregirla.
+
+### PoC-3 con voz real (registro natural, 8 intervalos)
+Para separar lo que añade PSOLA de los errores del propio medidor, se midió también la entrada sin desplazar ("suelo"):
+
+| Conjunto | Suelo (entrada) ≤ 20 c · > 50 c | PSOLA Nearest ≤ 20 c · > 50 c | Error mediano | Nivel | Formantes: PSOLA frente a remuestreo |
+|---|---|---|---|---|---|
+| Vocadito | 93,3 % · 2,4 % | 82,6–90,9 % · 4,1–11,4 % | 2,6–3,6 c | −1,2 a +0,2 dB | 1,0–2,7 dB frente a 5,5–10,7 dB |
+| Dagstuhl DYN | 96,7 % · 1,6 % | 91,9–96,3 % · 1,7–6,1 % | 1,2–1,6 c | −1,6 a +0,5 dB | 0,6–2,4 dB frente a 5,7–12,0 dB |
+
+- Con intervalos de hasta una 5ª descendente o una 3ª ascendente, PSOLA está prácticamente en el suelo del medidor. **+7 y +12 añaden del 2 al 9 % de tramas desafinadas**, sobre todo en Vocadito. Es coherente con KI-003: la fundamental de salida se debilita y el medidor sube una octava.
+- **Nearest es algo mejor que Causal en todos los casos**: de 0,3 a 1 cent de error mediano y de 1 a 2,5 puntos más de tramas a ≤ 20 c. Se recomienda **Nearest**, con una latencia algorítmica de 3,2 / 4,7 / 7,0 ms y una latencia de contenido medida de ≤ 8,5 ms (ver arriba).
+- Nivel y formantes se confirman con voz real.
+
 ## Escucha
-En `poc_audio/` (no versionado) hay un WAV por voz con este orden: original, +2, +4, +7, +12, −5, −12 y un acorde. El acorde es lead + 3ª M + 5ª + octava abajo; en el bajo, 4ª abajo. Es un intervalo paralelo fijo, no armonía real. Hay que escuchar:
+Con voz real, en `poc_audio/`:
+- `Vocadito_{grave,media,aguda}_*.wav`
+- `Dagstuhl_DYN_{grave,media,aguda}_*.wav`
+
+Cada uno tiene los primeros 15 s en este orden: original, +4, +7, +12, −5, −12 y un acorde.
+
+Con voz sintética hay un WAV por tipo de voz con este orden: original, +2, +4, +7, +12, −5, −12 y un acorde. El acorde es lead + 3ª M + 5ª + octava abajo; en el bajo, 4ª abajo. Es un intervalo paralelo fijo, no armonía real. Hay que escuchar:
 - la naturalidad;
 - la "fase" o metalización en los intervalos grandes;
 - clics en ataques y consonantes;
 - el bajo a +7/+12.
 
 ## Pendiente para cerrar las PoC-1/2/3
-- [ ] **Voz real:** Vocadito (CC BY) y Dagstuhl ChoirSet (CC BY 4.0). Requiere descargar con tu permiso, o grabaciones tuyas.
-- [ ] Escucha de los WAV y elección Causal/Nearest.
+- [x] **Voz real:** Vocadito y Dagstuhl ChoirSet (ver arriba).
+- [ ] Escucha de los WAV (las medidas recomiendan Nearest).
+- [ ] Ajuste de la cola de latencia de notas (KI-006): Etapa 5.
 - [ ] Medida en el hardware de referencia (i5-11 / Ryzen 5600 / M1).
 - [ ] RTSan cuando esté instalado Clang (D-042).

@@ -100,3 +100,8 @@ add_test(NAME host COMMAND VcHostTests)
 add_executable(VcPocVoice tests/poc/PocVoice.cpp)
 target_link_libraries(VcPocVoice PRIVATE vc_core)
 target_compile_options(VcPocVoice PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4>)
+
+# --- PoC-1/2/3 con voz real anotada (Vocadito, Dagstuhl): datos en data/, fuera de git.
+add_executable(VcPocReal tests/poc/PocReal.cpp)
+target_link_libraries(VcPocReal PRIVATE vc_core)
+target_compile_options(VcPocReal PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)

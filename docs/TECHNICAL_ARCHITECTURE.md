@@ -178,7 +178,8 @@ Datasets (D-026):
 | Dataset | Licencia | Estado |
 |---|---|---|
 | Vocadito | Creative Commons, sin versión confirmada ([Zenodo](https://zenodo.org/records/5557945)) | ⚠️ Comprobar el campo de licencia de Zenodo al descargarlo |
-| Dagstuhl ChoirSet | CC BY 4.0, según el paper de TISMIR y mirdata ([Zenodo](https://zenodo.org/record/4608395)) | ⚠️ Comprobar el campo de licencia de Zenodo |
+| Dagstuhl ChoirSet | **CC BY-NC-SA 4.0** según el campo de licencia de Zenodo (v1.2.3, registro 4618287); no CC BY como decían las fuentes secundarias | ✅ Válida para evaluación interna. ❌ No se pueden incluir sus datos ni modelos entrenados con ella en un producto comercial |
+| Vocadito | CC BY 4.0 (Zenodo, registro 5578807) | ✅ Verificada al descargar (21-12-2026) |
 | ESMUC Choir | **Licencia no encontrada**; un póster de 2020 lo marcaba como privado ([Zenodo](https://zenodo.org/records/5848990)) | ❌ No usar hasta confirmarla |
 
 ---

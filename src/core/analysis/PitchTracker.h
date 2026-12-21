@@ -74,6 +74,10 @@ public:
         jumpFrames = 0;
     }
 
+    /** Umbral de MPM (fracción del máximo para aceptar el primer pico) y puerta de nivel (RMS lineal). */
+    void setMpmThreshold (float k) noexcept { mpmThreshold = k; }
+    void setGate (float rmsLinear) noexcept { gate = rmsLinear; }
+
     int samplesUntilFrame() const noexcept { return hop - sinceFrame; }
     int windowSize() const noexcept { return window; }
     int hopSize() const noexcept { return hop; }
@@ -242,7 +246,7 @@ private:
         for (int i = 0; i < numKeys; ++i)
             nmax = std::max (nmax, keys[(size_t) i].value);
         int iMpm = 0;
-        while (keys[(size_t) iMpm].value < 0.88f * nmax)
+        while (keys[(size_t) iMpm].value < mpmThreshold * nmax)
             ++iMpm;
         const float tauMpm = keys[(size_t) iMpm].tau;
 
@@ -292,7 +296,6 @@ private:
 
     void finish (PitchFrame& f, float period, float clarity) noexcept
     {
-        constexpr float gate = 0.003f; // -50 dBFS
         f.period = period;
         f.f0 = period > 0.0f ? (float) (sr / period) : 0.0f;
         f.clarity = clarity;
@@ -312,6 +315,8 @@ private:
     static constexpr int continuityFrames = 20; // ~50 ms
     static constexpr int confirmFrames = 3;     // ~7,5 ms
 
+    float mpmThreshold = 0.97f; // PoC-1 con voz real: 0,88 dejaba 1,05 % de errores de octava hacia arriba en Vocadito
+    float gate = 0.003f; // -50 dBFS
     double sr = 48000.0;
     PitchMethod method = PitchMethod::Voted;
     int tauMin = 2, tauMax = 0, window = 0, hop = 120;
