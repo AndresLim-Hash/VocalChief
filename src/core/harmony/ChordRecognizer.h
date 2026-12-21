@@ -54,7 +54,7 @@ struct RecognizedChord
 struct ChordRecognizerConfig
 {
     float switchProb = 0.02f; // probabilidad de cambio por trama (~23 ms)
-    float kappa = 40.0f;      // nitidez de la verosimilitud: exp(kappa · puntuación)
+    float kappa = 20.0f;      // nitidez de la verosimilitud: exp(kappa · puntuación)
     float bassWeight = 0.12f; // bonificación por energía de bajo en la raíz
     float noChordScore = 0.45f;
     float gateDb = -45.0f; // por debajo (respecto al máximo reciente) la trama es silencio → N

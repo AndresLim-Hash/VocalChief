@@ -6,7 +6,7 @@
 //  - Dagstuhl ChoirSet (CC BY-NC-SA, evaluación interna): 20 tomas de coro con micro de sala y partitura alineada por
 //    voz; los acordes de referencia se derivan de las notas que suenan a la vez.
 //
-// Uso: VcPocChords <dir dagstuhl o "-"> [salida.md]
+// Uso: VcPocChords <dir dagstuhl o "-"> [full|quick|diag|sweep] [dir guitarset o "-"]
 #include "core/analysis/PitchTracker.h"
 #include "core/harmony/ChordRecognizer.h"
 #include "core/harmony/KeyEstimator.h"
@@ -366,7 +366,7 @@ bool loadCsv (const fs::path& p, std::vector<std::array<double, 3>>& rows)
     while (std::getline (f, line))
     {
         std::array<double, 3> r {};
-        if (std::sscanf (line.c_str(), "%lf,%lf,%lf", &r[0], &r[1], &r[2]) >= 2)
+        if (std::sscanf (line.c_str(), "%lf,%lf,%lf", &r[0], &r[1], &r[2]) >= 1)
             rows.push_back (r);
     }
     return true;
@@ -432,6 +432,66 @@ std::vector<Item> loadDagstuhl (const fs::path& root)
         it.keyTonic = t.find ("_LI_") != std::string::npos ? 0 : 7;
         it.keyMinor = false;
         items.push_back (std::move (it));
+    }
+    return items;
+}
+
+//==============================================================================
+// GuitarSet (CC BY 4.0): acompañamientos de guitarra (micro), con los acordes tocados convertidos por
+// tools/guitarset_to_csv.py. Uso: tercer argumento = carpeta raíz con audio_mono-mic/ y csv/.
+std::vector<Item> loadGuitarSet (const fs::path& root, bool partitura)
+{
+    std::vector<Item> items;
+    const fs::path au = root / "audio_mono-mic", cs = root / "csv";
+    if (! fs::exists (cs))
+        return items;
+    std::map<std::string, std::pair<int, bool>> keys;
+    {
+        std::ifstream f (cs / "tonalidades.csv");
+        std::string line;
+        while (std::getline (f, line))
+        {
+            std::stringstream ss (line);
+            std::string id, t, m;
+            std::getline (ss, id, ',');
+            std::getline (ss, t, ',');
+            std::getline (ss, m, ',');
+            if (! t.empty())
+                keys[id] = { std::stoi (t), m == "1" };
+        }
+    }
+    for (const auto& [id, key] : keys)
+    {
+        Item it;
+        it.name = id;
+        if (! poc::readWavMono ((au / (id + "_mic.wav")).string(), it.audio, it.sr))
+            continue;
+        std::ifstream f (cs / (id + (partitura ? "_partitura.csv" : ".csv")));
+        std::string line;
+        double lastEnd = 0.0;
+        while (std::getline (f, line))
+        {
+            double a = 0, b = 0;
+            int r = -1;
+            char tri[8] = {};
+            if (std::sscanf (line.c_str(), "%lf,%lf,%d,%7[^,]", &a, &b, &r, tri) < 4)
+                continue;
+            RefLabel lab;
+            lab.root = r;
+            lab.triad = tri[0] == 'M' ? Triad::Maj : tri[0] == 'm' ? Triad::Min : tri[0] == 'N' ? Triad::N : Triad::Excluded;
+            if (lab.triad == Triad::N)
+                lab.root = -1;
+            it.ref.push_back ({ a, b, lab });
+            lastEnd = std::max (lastEnd, b);
+        }
+        std::vector<std::array<double, 3>> beats;
+        loadCsv (cs / (id + "_beats.csv"), beats);
+        for (const auto& b : beats)
+            it.beats.push_back (b[0]);
+        it.keyTonic = key.first;
+        it.keyMinor = key.second;
+        if (! it.ref.empty())
+            items.push_back (std::move (it));
     }
     return items;
 }
@@ -725,6 +785,9 @@ int main (int argc, char** argv)
             t.join();
     }
     const auto dagItems = dag != "-" ? loadDagstuhl (dag) : std::vector<Item> {};
+    const std::string gsDir = argc > 3 ? argv[3] : "-";
+    const auto gsItems = gsDir != "-" ? loadGuitarSet (gsDir, false) : std::vector<Item> {};
+    const auto gsScore = gsDir != "-" ? loadGuitarSet (gsDir, true) : std::vector<Item> {};
     std::printf ("Render del conjunto sintético: %zu canciones en %.1f s. Dagstuhl: %zu tomas.\n\n", syn.size(),
                  std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count(), dagItems.size());
 
@@ -735,7 +798,8 @@ int main (int argc, char** argv)
         double errTotal = 0.0;
         // Por toma: WCSR con la raíz desplazada ±1 semitono (deriva de afinación del coro), afinación final y beats.
         std::printf ("| Toma | Duración | Último beat | WCSR | raíz −1 | raíz +1 | Afinación estimada (inicio → final) |\n|---|---|---|---|---|---|---|\n");
-        for (const auto& it : dagItems)
+        std::map<std::string, std::pair<double, int>> byStyle;
+        for (const auto& it : (gsItems.empty() ? dagItems : gsItems))
         {
             ChordRecognizer rec;
             rec.prepare (it.sr, cfg);
@@ -773,9 +837,19 @@ int main (int argc, char** argv)
                 confusion[key] += (double) rec.hopSize() / it.sr;
                 errTotal += (double) rec.hopSize() / it.sr;
             }
+            {
+                const size_t a = it.name.find ('_'), b = it.name.find_first_of ("0123456789", a + 1);
+                auto& st = byStyle[it.name.substr (a + 1, b - a - 1)];
+                st.first += shifted (0);
+                st.second += 1;
+            }
             std::printf ("| %s | %.0f s | %.0f s | %.1f %% | %.1f %% | %.1f %% | %+.2f → %+.2f st |\n", it.name.c_str(), (double) it.audio.size() / it.sr,
                          it.beats.empty() ? 0.0 : it.beats.back(), shifted (0), shifted (-1), shifted (1), tunStart, rec.tuningSemitones());
         }
+        std::printf ("\nMedia por estilo:");
+        for (auto& [k, v2] : byStyle)
+            std::printf (" %s %.1f %% (%d);", k.c_str(), v2.first / v2.second, v2.second);
+        std::printf ("\n");
         std::vector<std::pair<double, std::string>> v;
         for (auto& [k, d] : confusion)
             v.push_back ({ d, k });
@@ -788,20 +862,22 @@ int main (int argc, char** argv)
     }
     if (mode == "sweep")
     {
-        std::printf ("| 7ª | cambio/trama | kappa | bajo | Sint. acomp. | Sint. mezcla | Dagstuhl | Dagstuhl +250 ms | Media |\n|---|---|---|---|---|---|---|---|---|\n");
+        std::printf ("| 7ª | cambio/trama | kappa | bajo | Sint. acomp. | Sint. mezcla | Dagstuhl | GuitarSet | Media |\n|---|---|---|---|---|---|---|---|---|\n");
         for (float sev : { 0.0f, 0.04f, 0.08f })
-            for (float sw : { 0.01f, 0.03f })
+            for (float sw : { 0.02f, 0.06f })
                 for (float ka : { 20.0f, 40.0f, 80.0f })
-                    for (float bw : { 0.06f, 0.12f, 0.25f })
+                    for (float bw : { 0.0f, 0.12f })
                     {
                         ChordRecognizerConfig c;
                         c.seventhPenalty = sev;
                         c.switchProb = sw;
                         c.kappa = ka;
                         c.bassWeight = bw;
-                        const auto a = runSet ("a", syn, c, false), b = runSet ("b", syn, c, true), d = runSet ("d", dagItems, c, false);
+                        const auto a = runSet ("a", syn, c, false), b = runSet ("b", syn, c, true), d = runSet ("d", dagItems, c, false),
+                                   g = runSet ("g", gsItems, c, false);
                         std::printf ("| %.2f | %.2f | %.0f | %.2f | %.1f %% | %.1f %% | %.1f %% | %.1f %% | %.1f %% |\n", sev, sw, ka, bw, a.strict.wcsr(),
-                                     b.strict.wcsr(), d.strict.wcsr(), d.lag250.wcsr(), (a.strict.wcsr() + b.strict.wcsr() + d.strict.wcsr()) / 3.0);
+                                     b.strict.wcsr(), d.strict.wcsr(), g.strict.wcsr(),
+                                     (a.strict.wcsr() + b.strict.wcsr() + d.strict.wcsr() + g.strict.wcsr()) / 4.0);
                         std::fflush (stdout);
                     }
         return 0;
@@ -811,6 +887,11 @@ int main (int argc, char** argv)
     sets.push_back (runSet ("Sintético, mezcla con voz", syn, cfg, true));
     if (! dagItems.empty())
         sets.push_back (runSet ("Dagstuhl, coro (micro de sala)", dagItems, cfg, false));
+    if (! gsItems.empty())
+    {
+        sets.push_back (runSet ("GuitarSet, acompañamiento (acordes tocados)", gsItems, cfg, false));
+        sets.push_back (runSet ("GuitarSet, acompañamiento (acordes de la partitura)", gsScore, cfg, false));
+    }
     std::printf ("## Resultados\n\n");
     printSets (sets);
     keyFromVoice (syn);

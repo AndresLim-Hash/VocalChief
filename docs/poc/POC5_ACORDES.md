@@ -34,25 +34,43 @@ Todo es código propio y sin dependencias (D-027: Chordino/NNLS es GPL y no se u
 - Un segmento solo se etiqueta si tiene ≥ 3 notas contenidas en una plantilla. El 36 % del tiempo queda excluido (notas de paso, dos voces, unísonos).
 - Es una referencia aproximada, hecha aquí; no son anotaciones de acordes del dataset.
 
+**GuitarSet v1.1.0** (CC BY 4.0, D-063): los 180 acompañamientos de guitarra, 91 min, grabados con micro.
+- 6 guitarristas y 5 estilos: bossa nova (BN), funk, jazz, rock y cantautor (SS).
+- La referencia son los **acordes tocados** que anota el dataset (y, aparte, los de la partitura), reducidos a majmin.
+- Es el conjunto **real instrumental** de RNF-11.
+
 ## Resultados
 
-| Conjunto | WCSR majmin **causal** | + 100 ms | + 250 ms | Al beat | Raíz | Vocabulario completo | CPU |
-|---|---|---|---|---|---|---|---|
-| Sintético, acompañamiento | **92,7 %** ✅ | 95,6 % | 92,0 % | 83,8 % | 94,8 % | 79,0 % | 1,0 % |
-| Sintético, mezcla con voz | **89,3 %** ✅ | 92,4 % | 88,9 % | 83,7 % | 93,3 % | 78,4 % | 1,0 % |
-| Dagstuhl, coro a capela | **62,0 %** ❌ | 66,6 % | 68,3 % | 45,7 % | 74,1 % | 62,9 % | 0,5 % |
+Parámetros finales: penalización de 7ª 0,04, cambio 0,02 por trama, kappa 20 y bajo 0,12. Salen de un barrido de 72 combinaciones con los cuatro conjuntos (`resultados_poc5.md`).
+
+| Conjunto | WCSR majmin **causal** | + 100 ms | + 250 ms | Al beat | Raíz | CPU |
+|---|---|---|---|---|---|---|
+| Sintético, acompañamiento | **92,3 %** ✅ | 95,7 % | 93,2 % | 79,5 % | 94,3 % | 1,0 % |
+| Sintético, mezcla con voz | **89,1 %** ✅ | 92,6 % | 90,2 % | 78,9 % | 93,0 % | 1,0 % |
+| **GuitarSet** (acordes tocados) | **66,0 %** ❌ | 66,4 % | 64,2 % | 62,3 % | 72,6 % | 1,0 % |
+| GuitarSet (acordes de la partitura) | 63,0 % | 63,3 % | 61,2 % | 59,3 % | 71,8 % | 1,0 % |
+| Dagstuhl, coro a capela | **61,4 %** ❌ | 66,8 % | 70,6 % | 44,8 % | 73,1 % | 0,5 % |
+
+**GuitarSet por estilo:**
+
+| Rock | Cantautor | Bossa nova | Jazz | Funk |
+|---|---|---|---|---|
+| **80,8 %** ✅ | **80,4 %** ✅ | 61,3 % | 55,4 % | 44,7 % |
 
 - "+ 100/250 ms": se permite que la decisión llegue ese tiempo tarde. Es lo que costaría a STUDIO, que puede mirar adelante.
-- **Sintético:** cumple RNF-11 con margen, también con la voz en la mezcla. Los peores casos son las progresiones con sextas y sus (C6 = Am7) y los turnarounds de jazz desafinados.
+- **El sintético era optimista** (KI-014). Con guitarra real, la media cae al 66 %.
+  - En pop, rock y cantautor, que son el uso principal de un armonizador vocal, se supera el 80 %.
+  - Bossa, jazz y funk usan voicings sin raíz, tensiones, acordes de 2–3 notas apagadas y cambios cada 2 beats.
+  - Hay mucha diferencia entre guitarristas: el guitarrista 03 se queda por debajo del 35 % en jazz y en funk.
+- **Es un techo del método, no de ajuste.** Ninguna de las 72 combinaciones pasa del 66 % en GuitarSet ni del 64 % en el coro.
 - **Coro:**
-  - No cumple. El barrido de 54 combinaciones de parámetros (`resultados_poc5.md`) no pasa del 63 % causal ni del 72 % con 250 ms. Es un **techo del método** con este material, no un problema de ajuste.
   - Errores principales: confusión con el relativo (m → +3), con el acorde de 3ª (M → +4m) y del modo (M → 0m).
-  - Causas: voces con vibrato, reverberación de sala que arrastra el acorde anterior y notas de paso.
-  - Las tomas de *Tebe poem* (≈ 50 %) son más cromáticas que las de *Locus iste* (55–68 %).
+  - Causas: vibrato, reverberación de sala y notas de paso.
+  - *Tebe poem* (≈ 50 %) es más cromático que *Locus iste* (55–68 %).
 - **Deriva de afinación:**
-  - Sin seguimiento, dos tomas caían al 25 % y al 31 %: el coro sube o baja hasta un semitono en la toma.
+  - Sin seguimiento, dos tomas del coro caían al 25 % y al 31 %: el coro sube o baja hasta un semitono en la toma.
   - Con el seguimiento quedan en el 59 % y el 51 %.
-  - Esto también protege la armonía de un coro que baja de afinación.
+- **Al beat:** decidir con lo acumulado desde el beat es peor en todos los conjuntos. El beat sirve para *aplicar* el cambio.
 
 ### Tonalidad
 
@@ -61,6 +79,7 @@ Todo es código propio y sin dependencias (D-027: Chordino/NNLS es GPL y no se u
 | Acompañamiento sintético, al final de la canción | 84/114 (74 %) | — |
 | Acompañamiento sintético, a lo largo del tiempo (tras 8 s) | — | **87,9 %** |
 | Coro Dagstuhl, al final | 14/20 | 69,8 % en el tiempo |
+| GuitarSet, al final | 138/180 (77 %) | 72,1 % en el tiempo |
 | **Solo la voz** (RF-AUTO-03), notas simbólicas, Temperley | 59,6 % | 75,0 % |
 | **Solo la voz**, F0 del detector LIVE, Temperley | 54,4 % | 70,9 % |
 | Solo la voz, F0, Krumhansl | 47,4 % | 64,6 % |
@@ -69,12 +88,18 @@ Temperley es mejor que Krumhansl. Desde la voz sola, la tonalidad es una **estim
 
 ## Conclusión
 
-- **RNF-11 se cumple en acompañamiento instrumental**, con sidechain (92,7 %) y con la mezcla completa (89,3 %). **No se cumple en coro a capela** (62 %).
-- **Límite de la evidencia:** el conjunto sintético lo genera este mismo proyecto. Es optimista: timbres sencillos y acordes exactamente escritos. Falta un conjunto **real instrumental** con acordes anotados y licencia abierta.
-  - Candidato: **GuitarSet** (guitarra acompañando, con anotaciones de acordes). Su licencia **no está verificada**: la Etapa 1 la dejó como hueco y habría que confirmarla en Zenodo antes de descargar.
-  - Descargarlo requiere tu aprobación, igual que con Vocadito y Dagstuhl.
-- **CRNN propio:** no se justifica todavía. No tenemos datos reales con licencia abierta para entrenarlo, y el método actual ya cumple donde RNF-11 aplica (el sidechain). Se reconsidera si GuitarSet muestra una caída grande.
-- **Para coros a capela** (KI-013): recomendar las fuentes MIDI o Progresión, o capturar la detección y corregirla (flujos C y D), que es justo para lo que existen.
+- **RNF-11 no se cumple con audio real** en general:
+  - GuitarSet: 66 %; coro: 61 %.
+  - Solo se cumple en el sintético (92 %) y, dentro de GuitarSet, en **rock y cantautor (80–81 %)**.
+- **El método de plantillas y HMM está en su techo.** Para pasar del 75 % en estilos con tensiones hace falta un modelo entrenado.
+- **CRNN propio:** ahora sí se justifica, y GuitarSet (CC BY 4.0) **permite entrenarlo**.
+  - Protocolo: validación cruzada por guitarrista (6 particiones), más el sintético como aumento de datos.
+  - Entrenar requiere un entorno de aprendizaje automático (Python con PyTorch, exportado a ONNX). Instalarlo es tu decisión.
+  - Encaja con las PoC-7/8 (motor ONNX en tiempo real).
+- **Mientras tanto** (D-061 sigue valiendo como base causal y barata):
+  - la fuente Auto muestra la **confianza**;
+  - con poca confianza, mantiene el acorde anterior;
+  - se recomiendan las fuentes MIDI o Progresión, o capturar y corregir (flujos C y D), en jazz, funk y coros (KI-013, KI-014).
 
 ## Decisiones propuestas
 
