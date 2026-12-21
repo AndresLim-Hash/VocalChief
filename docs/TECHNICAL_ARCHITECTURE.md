@@ -165,7 +165,7 @@ Arrangement (inmutable, del compositor)
 | F0 LIVE | **MPM/NSDF + YIN + votos, propios** | propia | — |
 | Shifter STUDIO | **Signalsmith Stretch 1.4.0** (+ Linear 0.6.4) en `external/`, híbrido con PSOLA (D-060) | MIT | ✅ LICENSE leído al importarlo (`THIRD_PARTY.md`); latencia medida en la PoC-4: 80 ms con bloque de 80 ms (D-059) |
 | Vocoder STUDIO (candidato) | **WORLD** | BSD modificada | ✅ según el sitio oficial ([descarga](https://www.isc.meiji.ac.jp/~mmorise/world/english/download.html)); revisar LICENSE.txt al importarlo |
-| Acordes / tonalidad | **Front-end propio** + CRNN pequeño propio (ONNX) si la PoC-5 lo justifica | propia | — |
+| Acordes / tonalidad | **Front-end, plantillas y HMM causal propios** (D-061) + perfiles de Temperley (D-062); CRNN aplazado (PoC-5) | propia | — |
 | Motor armónico | **Propio** | propia | — |
 | ML runtime | **anira + ONNX Runtime** | Apache-2.0 / MIT | ✅ anira ([docs](https://anira-project.github.io/anira)); ⚠️ ONNX Runtime: confirmar en el repo al importarlo |
 | Red pequeña en tiempo real | RTNeural (solo si hace falta) | BSD-3 | Etapa 1 (fuente secundaria) |

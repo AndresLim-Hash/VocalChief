@@ -113,3 +113,8 @@ add_executable(VcPocHarmony tests/poc/PocHarmony.cpp)
 target_link_libraries(VcPocHarmony PRIVATE vc_core)
 target_compile_options(VcPocHarmony PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
 add_test(NAME harmony COMMAND VcPocHarmony)
+
+# PoC-5: acordes y tonalidad desde audio.
+add_executable(VcPocChords tests/poc/PocChords.cpp)
+target_link_libraries(VcPocChords PRIVATE vc_core)
+target_compile_options(VcPocChords PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
