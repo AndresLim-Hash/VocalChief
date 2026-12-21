@@ -61,7 +61,7 @@ Proceso de ajuste:
 3. El umbral adaptado al vibrato eliminó los de 80 c.
 4. Una mediana de 20 ms baja la latencia unos 4 ms pero devuelve de 2 a 4 espurios por frase, así que se descarta.
 
-La latencia se mide desde la mitad del portamento o desde el inicio del ataque, el criterio más estricto. **RNF-02 (≤ 40 ms) se cumple en mediana en Media y Aguda, pero no en Grave (45–48 ms)**, porque su ventana es de 28 ms. Ver la propuesta D-051.
+La latencia se mide desde la mitad del portamento o desde el inicio del ataque, el criterio más estricto. **RNF-02 (≤ 40 ms) se cumple en mediana en Media y Aguda, pero no en Grave (45–48 ms)**, porque su ventana es de 28 ms. D-051 (confirmada) ajusta RNF-02 a ≤ 50 ms en Grave.
 
 ## PoC-3: PSOLA LIVE, 1 análisis → 4 voces
 **Diseño:**

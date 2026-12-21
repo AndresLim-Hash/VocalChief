@@ -3,7 +3,9 @@
 ## [Etapa 4, en curso] 21-12-2026: pruebas de concepto
 - PoC-9 (`experimental/poc-9`): plugin esqueleto con buses, MIDI, sidechain, H1–H4 y latencia; VcHostTests 42/42. Protocolo de Ableton en `docs/poc/POC9_HOST.md`.
 - PoC-1/2/3 (`experimental/poc-1-3`): detector F0 votado, notas con umbral adaptado al vibrato y PSOLA de latencia mínima para 4 voces. Medidos con voz sintética en `docs/poc/POC1_3_VOZ.md`.
-- Nuevo `KNOWN_ISSUES.md` (KI-001 a KI-005) y decisiones propuestas D-048 a D-052 (D-051, cambio de requisitos, pendiente del usuario).
+- Nuevo `KNOWN_ISSUES.md` (KI-001 a KI-005) y decisiones propuestas D-048 a D-052 (D-051, cambio de requisitos, confirmada después).
+- Validación con voz real (Vocadito, Dagstuhl ChoirSet): umbral MPM 0,97, RNF-10 cumplido; KI-006 y KI-007.
+- Confirmadas por el usuario: D-051 (RNF-01 ≤ 10 ms en todos los registros; RNF-02 por registro desde la llegada a la nota) y D-054 (puerta de entrada configurable, nuevo RF-AN-08).
 
 ## [Etapa 3] 21-12-2026 — Arquitectura (validada)
 - Nuevos `TECHNICAL_ARCHITECTURE.md`, `AUDIO_ROUTING_SPEC.md`, `SHARED_DESIGN_SYSTEM.md` y `DEVELOPMENT_ROADMAP.md`.
