@@ -5,6 +5,7 @@
 #include "../../src/core/analysis/NoteTracker.h"
 #include "../../src/core/analysis/PitchTracker.h"
 #include "../../src/core/voice/PsolaShifter.h"
+#include "../../src/core/voice/HqShifter.h"
 #include "Wav.h"
 #include "WavRead.h"
 
@@ -14,6 +15,9 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <array>
+#include <chrono>
+#include <thread>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -311,8 +315,8 @@ void evalTrackNotes (const Track& tr, const std::vector<vc::PitchFrame>& frames,
 //==============================================================================
 void cepstralEnvelope (const std::vector<float>& seg, int qc, std::vector<float>& envDb)
 {
-    static vc::Fft fft;
-    static bool ready = false;
+    thread_local vc::Fft fft;
+    thread_local bool ready = false;
     constexpr int N = 4096;
     if (! ready)
     {
@@ -336,6 +340,48 @@ void cepstralEnvelope (const std::vector<float>& seg, int qc, std::vector<float>
     envDb.resize (N / 2);
     for (int k = 0; k < N / 2; ++k)
         envDb[(size_t) k] = b[(size_t) k].re * 8.685889638f;
+}
+
+/** Envolvente LPC (autocorrelación + Levinson) en dB sobre N/2 bins: segunda medida de formantes, independiente del
+    cepstro que usa el corrector. */
+void lpcEnvelope (const std::vector<float>& seg, int order, std::vector<float>& envDb)
+{
+    constexpr int N = 4096;
+    thread_local vc::Fft fft;
+    thread_local bool ready = false;
+    if (! ready)
+    {
+        fft.prepare (N);
+        ready = true;
+    }
+    std::vector<double> w (N), r ((size_t) order + 1, 0.0), a ((size_t) order + 1, 0.0), tmp ((size_t) order + 1);
+    for (int i = 0; i < N; ++i)
+        w[(size_t) i] = seg[(size_t) i] * (0.5 - 0.5 * std::cos (twoPi * i / (N - 1)));
+    for (int l = 0; l <= order; ++l)
+        for (int i = l; i < N; ++i)
+            r[(size_t) l] += w[(size_t) i] * w[(size_t) i - (size_t) l];
+    r[0] *= 1.0 + 1e-9;
+    a[0] = 1.0;
+    double err = r[0] + 1e-20;
+    for (int i = 1; i <= order; ++i)
+    {
+        double acc = r[(size_t) i];
+        for (int j = 1; j < i; ++j)
+            acc += a[(size_t) j] * r[(size_t) (i - j)];
+        const double k = -acc / err;
+        tmp = a;
+        for (int j = 1; j < i; ++j)
+            a[(size_t) j] = tmp[(size_t) j] + k * tmp[(size_t) (i - j)];
+        a[(size_t) i] = k;
+        err *= (1.0 - k * k);
+    }
+    std::vector<vc::Cpx> b (N, { 0.0f, 0.0f });
+    for (int i = 0; i <= order; ++i)
+        b[(size_t) i].re = (float) a[(size_t) i];
+    fft.transform (b.data(), false);
+    envDb.resize (N / 2);
+    for (int k = 0; k < N / 2; ++k)
+        envDb[(size_t) k] = (float) (-10.0 * std::log10 (b[(size_t) k].re * b[(size_t) k].re + b[(size_t) k].im * b[(size_t) k].im + 1e-20));
 }
 
 double lsd (const std::vector<float>& a, const std::vector<float>& b, double sr)
@@ -365,8 +411,11 @@ float interp (const std::vector<float>& x, double idx)
 struct ShiftAcc
 {
     std::vector<double> errs;
-    long long gross = 0, outOfRange = 0;
+    long long gross = 0, outOfRange = 0, octDown = 0, octUp = 0, unvoicedOut = 0;
     double ein = 0, eout = 0, lsdP = 0, lsdR = 0;
+    double lpcP = 0, lpcR = 0; // LSD con envolvente LPC
+    double clar = 0; // claridad (pico NSDF) media de la salida en las tramas medidas: armonicidad
+    long long clarN = 0;
     int segs = 0;
 };
 
@@ -413,9 +462,17 @@ void evalShift (const Track& tr, const std::vector<float>& y, float semis, int d
             continue;
         }
         const auto& f = ref.frame();
+        acc.clar += f.clarity;
+        ++acc.clarN;
         const double e = f.voiced && f.f0 > 0.0f ? cents (f.f0, 440.0) - expected : 99999.0;
         acc.errs.push_back (std::abs (e));
         acc.gross += std::abs (e) > 50.0;
+        if (e > 50000.0)
+            ++acc.unvoicedOut;
+        else if (std::abs (e + 1200.0) < 100.0)
+            ++acc.octDown;
+        else if (std::abs (e - 1200.0) < 100.0)
+            ++acc.octUp;
     }
     for (long long i = 0; i + delay < n; i += 4)
         if (tr.gt ((double) i / sr) > 0.0)
@@ -469,9 +526,201 @@ void evalShift (const Track& tr, const std::vector<float>& y, float semis, int d
         cepstralEnvelope (sres, qc, er);
         acc.lsdP += lsd (ei, eo, sr);
         acc.lsdR += lsd (ei, er, sr);
+        const int order = std::clamp ((int) (sr / 2000.0) + 4, 10, 30);
+        lpcEnvelope (si, order, ei);
+        lpcEnvelope (so, order, eo);
+        lpcEnvelope (sres, order, er);
+        acc.lpcP += lsd (ei, eo, sr);
+        acc.lpcR += lsd (ei, er, sr);
         ++acc.segs;
         ++used;
     }
+}
+
+
+//==============================================================================
+// PoC-4: shifter STUDIO (Signalsmith Stretch) frente a PSOLA, con saltos de hasta una octava.
+struct HqConfig
+{
+    const char* name;
+    bool psola;
+    vc::HqShifter::Quality q;
+    vc::HqShifter::Formants f;
+    bool level;
+};
+
+using HQ = vc::HqShifter;
+const HqConfig kHq[] = {
+    { "PSOLA (Nearest)", true, HQ::Quality::Default, HQ::Formants::Off, false },
+    { "Signalsmith sin formantes", false, HQ::Quality::Default, HQ::Formants::Off, false },
+    { "Signalsmith + formantes", false, HQ::Quality::Default, HQ::Formants::Compensate, false },
+    { "Signalsmith + formantes guiados por F0", false, HQ::Quality::Default, HQ::Formants::CompensateWithF0, false },
+    { "Signalsmith + formantes guiados + nivel", false, HQ::Quality::Default, HQ::Formants::CompensateWithF0, true },
+    { "Signalsmith corto (80 ms) + guiados + nivel", false, HQ::Quality::Short, HQ::Formants::CompensateWithF0, true },
+    { "Signalsmith barato + guiados + nivel", false, HQ::Quality::Cheaper, HQ::Formants::CompensateWithF0, true },
+};
+constexpr int kHqChosen = 4;
+
+/** Procesa una pista con 4 voces. Devuelve el retardo que hay que compensar (latencia declarada). */
+int runAny (const HqConfig& c, const Track& tr, const float semis[4], std::vector<float> (&out)[4], size_t maxLen = 0)
+{
+    const size_t len = maxLen > 0 ? std::min (maxLen, tr.x.size()) : tr.x.size();
+    for (auto& o : out)
+        o.assign (len, 0.0f);
+    if (c.psola)
+    {
+        vc::PsolaShifter ps;
+        ps.prepare (tr.sr, tr.reg, vc::PsolaShifter::MarkChoice::Nearest);
+        for (int v = 0; v < 4; ++v)
+            ps.setVoice (v, true, semis[v]);
+        for (size_t pos = 0; pos < len; pos += 128)
+        {
+            const int n = (int) std::min<size_t> (128, len - pos);
+            float* outs[4] = { out[0].data() + pos, out[1].data() + pos, out[2].data() + pos, out[3].data() + pos };
+            ps.process (tr.x.data() + pos, outs, n);
+        }
+        return ps.latencySamples();
+    }
+    vc::HqShifter hq;
+    hq.prepare (tr.sr, c.q, c.f, c.level);
+    for (int v = 0; v < 4; ++v)
+        hq.setVoice (v, true, semis[v]);
+    vc::PitchTracker pt; // F0 causal de la lead para guiar los formantes
+    pt.prepare (tr.sr, tr.reg, vc::PitchMethod::Voted);
+    for (size_t pos = 0; pos < len; pos += 128)
+    {
+        const int n = (int) std::min<size_t> (128, len - pos);
+        int done = 0;
+        while (done < n)
+        {
+            const int k = std::min (n - done, pt.samplesUntilFrame());
+            if (pt.push (tr.x.data() + pos + done, k) && pt.frame().voiced)
+                hq.setF0Hint (pt.frame().f0);
+            done += k;
+        }
+        float* outs[4] = { out[0].data() + pos, out[1].data() + pos, out[2].data() + pos, out[3].data() + pos };
+        hq.process (tr.x.data() + pos, outs, n);
+    }
+    return hq.latencySamples();
+}
+
+/** Retardo real (correlación cruzada con la entrada, desplazamiento 0). */
+int measuredDelay (const HqConfig& c, const Track& tr)
+{
+    const float zero[4] = { 0, 0, 0, 0 };
+    std::vector<float> out[4];
+    const size_t len = std::min (tr.x.size(), (size_t) (8.0 * tr.sr));
+    runAny (c, tr, zero, out, len);
+    int best = 0;
+    double bestC = -1e30;
+    for (int lag = 0; lag < 12000 && (size_t) lag < len / 2; ++lag)
+    {
+        double s = 0.0;
+        for (size_t i = 0; i + (size_t) lag < len; i += 2)
+            s += (double) tr.x[i] * out[0][i + (size_t) lag];
+        if (s > bestC)
+        {
+            bestC = s;
+            best = lag;
+        }
+    }
+    return best;
+}
+
+void runHq (const std::vector<Track>& tracks, const std::string& label, const std::string& audioDir)
+{
+    const float setA[4] = { 4.0f, 7.0f, 12.0f, -5.0f }, setB[4] = { -7.0f, -12.0f, -3.0f, 9.0f };
+    const int nCfg = (int) std::size (kHq);
+    std::vector<std::array<ShiftAcc, 8>> acc ((size_t) nCfg);
+    ShiftAcc base;
+    for (const auto& tr : tracks)
+        evalShift (tr, tr.x, 0.0f, 0, base);
+    {
+        std::vector<std::thread> pool;
+        for (int c = 0; c < nCfg; ++c)
+            pool.emplace_back ([&, c] {
+                for (const auto& tr : tracks)
+                {
+                    std::vector<float> A[4], B[4];
+                    const int dA = runAny (kHq[c], tr, setA, A);
+                    const int dB = runAny (kHq[c], tr, setB, B);
+                    for (int s = 0; s < 8; ++s)
+                        evalShift (tr, s < 4 ? A[s] : B[s - 4], s < 4 ? setA[s] : setB[s - 4], s < 4 ? dA : dB, acc[(size_t) c][(size_t) s]);
+                }
+            });
+        for (auto& th : pool)
+            th.join();
+    }
+    std::printf ("## PoC-4: shifter STUDIO frente a PSOLA (registro natural)\n\n");
+    long long bw = 0;
+    for (double e : base.errs)
+        bw += e <= 20.0;
+    std::printf ("Suelo del medidor (entrada sin desplazar): error mediano %.1f c, ≤ 20 c %.1f %%, > 50 c %.1f %%, claridad %.3f.\n\n",
+                 percentile (base.errs, 0.5), 100.0 * (double) bw / (double) std::max<size_t> (1, base.errs.size()),
+                 100.0 * (double) base.gross / (double) std::max<size_t> (1, base.errs.size()), base.clar / (double) std::max (1LL, base.clarN));
+    std::printf ("| Método | Intervalo | Error mediano | ≤ 20 c | > 50 c | Nivel | LSD cepstral | LSD LPC | LSD LPC remuestreo | Claridad (armonicidad) | > 50 c: 8ª abajo / 8ª arriba / sin F0 |\n|---|---|---|---|---|---|---|---|---|---|---|\n");
+    const int order[8] = { 6, 0, 3, 1, 4, 7, 2, 5 }; // -3, +4, -5, +7, -7, +9, +12, -12
+    for (int c = 0; c < nCfg; ++c)
+        for (int oi = 0; oi < 8; ++oi)
+        {
+            const int s = order[oi];
+            const auto& a = acc[(size_t) c][(size_t) s];
+            long long w20 = 0;
+            for (double e : a.errs)
+                w20 += e <= 20.0;
+            std::printf ("| %s | %+g | %.1f c | %.1f %% | %.1f %% | %+.1f dB | %.2f dB | %.2f dB | %.2f dB | %.3f | %lld / %lld / %lld |\n", kHq[c].name, s < 4 ? setA[s] : setB[s - 4],
+                         percentile (a.errs, 0.5), 100.0 * (double) w20 / (double) std::max<size_t> (1, a.errs.size()),
+                         100.0 * (double) a.gross / (double) std::max<size_t> (1, a.errs.size()), 10.0 * std::log10 ((a.eout + 1e-20) / (a.ein + 1e-20)),
+                         a.segs ? a.lsdP / a.segs : 0.0, a.segs ? a.lpcP / a.segs : 0.0, a.segs ? a.lpcR / a.segs : 0.0, a.clar / (double) std::max (1LL, a.clarN), a.octDown, a.octUp, a.unvoicedOut);
+        }
+
+    // Latencia (declarada y medida) y CPU de 4 voces, en un hilo.
+    std::printf ("\n| Método | Latencia declarada | Latencia medida | CPU 4 voces (%% de un núcleo) |\n|---|---|---|---|\n");
+    const Track& tr0 = tracks[0];
+    for (int c = 0; c < nCfg; ++c)
+    {
+        std::vector<float> out[4];
+        const size_t len = std::min (tr0.x.size(), (size_t) (20.0 * tr0.sr));
+        const auto t0 = std::chrono::steady_clock::now();
+        const int decl = runAny (kHq[c], tr0, setA, out, len);
+        const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+        const int meas = measuredDelay (kHq[c], tr0);
+        std::printf ("| %s | %d muestras (%.1f ms) | %d muestras (%.1f ms) | %.1f %% |\n", kHq[c].name, decl, 1000.0 * decl / tr0.sr, meas,
+                     1000.0 * meas / tr0.sr, 100.0 * secs / ((double) len / tr0.sr));
+    }
+
+    // Escucha: PSOLA frente a Signalsmith guiado, en saltos de 5ª y 8ª.
+    std::vector<size_t> ord (tracks.size());
+    for (size_t i = 0; i < ord.size(); ++i)
+        ord[i] = i;
+    std::sort (ord.begin(), ord.end(), [&] (size_t a, size_t b) { return tracks[a].medianF0 < tracks[b].medianF0; });
+    const size_t pick[3] = { ord.front(), ord[ord.size() / 2], ord.back() };
+    const char* tag[3] = { "grave", "media", "aguda" };
+    const float L[4] = { 7.0f, 12.0f, -7.0f, -12.0f };
+    for (int p = 0; p < 3; ++p)
+    {
+        const auto& tr = tracks[pick[p]];
+        const size_t len = std::min (tr.x.size(), (size_t) (10.0 * tr.sr));
+        std::vector<float> ps[4], hq[4];
+        const int dP = runAny (kHq[0], tr, L, ps, len + 8192);
+        const int dH = runAny (kHq[kHqChosen], tr, L, hq, len + 8192);
+        std::vector<float> all;
+        auto add = [&] (const std::vector<float>& v, int d) {
+            for (size_t i = 0; i < len; ++i)
+                all.push_back ((size_t) d + i < v.size() ? v[(size_t) d + i] : 0.0f);
+            all.insert (all.end(), (size_t) (0.6 * tr.sr), 0.0f);
+        };
+        add (tr.x, 0);
+        for (int k = 0; k < 4; ++k)
+        {
+            add (ps[k], dP);
+            add (hq[k], dH);
+        }
+        const std::string path = audioDir + "/PoC4_" + label + "_" + tag[p] + "_" + tr.name + ".wav";
+        poc::writeWav (path, all, 1, (int) tr.sr);
+        std::printf ("\nEscucha (%s, F0 mediana %.0f Hz): `%s`", tag[p], tr.medianF0, path.c_str());
+    }
+    std::printf ("\nOrden: original; y para +7, +12, -7 y -12: PSOLA y luego Signalsmith con formantes guiados y nivel (10 s cada uno).\n");
 }
 
 //==============================================================================
@@ -630,6 +879,11 @@ int main (int argc, char** argv)
     if (argc > 4 && std::string (argv[4]) == "diag")
     {
         diagnose (tracks);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "hq")
+    {
+        runHq (tracks, label, audioDir);
         return 0;
     }
 

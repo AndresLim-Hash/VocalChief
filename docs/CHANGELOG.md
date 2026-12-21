@@ -6,6 +6,7 @@
 - Nuevo `KNOWN_ISSUES.md` (KI-001 a KI-005) y decisiones propuestas D-048 a D-052 (D-051, cambio de requisitos, confirmada después).
 - Validación con voz real (Vocadito, Dagstuhl ChoirSet): umbral MPM 0,97, RNF-10 cumplido; KI-006 y KI-007.
 - PoC-6 (`experimental/poc-6`): motor armónico en el núcleo (acordes, 8 estilos, Viterbi con haz, alternativas A–D fijables, LIVE greedy, modos por voz). Criterios 2 y 3 y RNF-07 cumplidos; `docs/poc/POC6_ARMONIA.md`. Decisiones propuestas D-055 a D-058; KI-008 a KI-010.
+- PoC-4 (`experimental/poc-4`): `HqShifter` sobre Signalsmith Stretch 1.4.0 (MIT, en `external/`, inventario en `THIRD_PARTY.md`) con formantes guiados por F0 e igualación de nivel; bloque de 80 ms (latencia medida = declarada). Frente a PSOLA con voz real: mejor en saltos ascendentes grandes y peor hacia abajo. Propuesta de shifter híbrido. `docs/poc/POC4_STUDIO.md`; D-059 y D-060; KI-011 y KI-012.
 - Confirmadas por el usuario: D-051 (RNF-01 ≤ 10 ms en todos los registros; RNF-02 por registro desde la llegada a la nota) y D-054 (puerta de entrada configurable, nuevo RF-AN-08).
 
 ## [Etapa 3] 21-12-2026 — Arquitectura (validada)

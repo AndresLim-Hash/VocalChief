@@ -25,6 +25,8 @@ add_subdirectory(external/clap-juce-extensions EXCLUDE_FROM_ALL)
 # --- Núcleo: C++20 sin JUCE (D-031).
 add_library(vc_core INTERFACE)
 target_include_directories(vc_core INTERFACE src)
+# Signalsmith Stretch 1.4.0 + Linear 0.6.4 (MIT, copia publicada en external/): shifter STUDIO (PoC-4).
+target_include_directories(vc_core SYSTEM INTERFACE external/signalsmith-stretch-1.4.0 external/signalsmith-linear-0.6.4/include)
 
 # --- Plugin
 if(APPLE)
