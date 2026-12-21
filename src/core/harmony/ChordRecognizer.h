@@ -116,6 +116,9 @@ public:
     const RecognizedChord& current() const noexcept { return decision; }
     const std::array<float, 12>& trebleChroma() const noexcept { return treble; }
     const std::array<float, 12>& bassChroma() const noexcept { return bass; }
+    /** Espectro por semitono comprimido (MIDI 26..100, afinación corregida) de la última trama: entrada del modelo. */
+    static constexpr int specLo = 26, specBins = 75;
+    const std::array<float, specBins>& semitoneSpectrum() const noexcept { return semiLog; }
     const std::array<float, numStates>& posterior() const noexcept { return post; }
 
     /** Entrada mono. Devuelve true si se ha completado una trama (como mucho una por llamada si n <= samplesUntilFrame()). */
@@ -235,11 +238,13 @@ private:
         float sMax = 0.0f;
         for (float v : semi)
             sMax = std::max (sMax, v);
-        if (sMax <= 0.0f)
+        semiLog.fill (0.0f);
+        if (sMax <= 0.0f || silent)
             return;
         for (int p = 26; p <= 100; ++p)
         {
             const float v = std::log1p (1000.0f * semi[(size_t) p] / sMax);
+            semiLog[(size_t) (p - specLo)] = v;
             if (v <= 0.0f)
                 continue;
             if (p >= 45)
@@ -368,6 +373,7 @@ private:
     std::array<std::array<float, 12>, numStates> templ {};
     std::array<float, numStates> post {};
     std::array<float, 12> treble {}, bass {}, beatTreble {}, beatBass {};
+    std::array<float, specBins> semiLog {};
     std::array<float, numStates> beatPost {};
     RecognizedChord beatDecision;
     int beatFrames = 0;

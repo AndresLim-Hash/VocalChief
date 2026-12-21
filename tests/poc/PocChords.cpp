@@ -19,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -792,6 +793,58 @@ int main (int argc, char** argv)
                  std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count(), dagItems.size());
 
     ChordRecognizerConfig cfg;
+    if (mode == "export")
+    {
+        // Características para entrenar el modelo de acordes (PoC-7/8): por pieza, <nombre>.f32 (tramas × 75, espectro
+        // por semitono del front-end en C++) y <nombre>.lab (int16 por trama: 0-11 mayor, 12-23 menor, 24 N, -1 excluida),
+        // etiqueta = referencia en el instante en que sale la decisión de la trama. Índice en index.csv.
+        const std::string outDir = argc > 4 ? argv[4] : "data/features";
+        fs::create_directories (outDir);
+        std::ofstream idx (fs::path (outDir) / "index.csv");
+        idx << "nombre,conjunto,grupo,tramas,hop_s\n";
+        auto dump = [&] (const Item& it, const std::string& set, const std::string& group, const std::vector<float>& x, const std::string& name) {
+            ChordRecognizer rec;
+            rec.prepare (it.sr, cfg);
+            std::vector<float> feats;
+            std::vector<int16_t> labs;
+            size_t pos = 0;
+            while (pos < x.size())
+            {
+                const int n = (int) std::min<size_t> ((size_t) rec.samplesUntilFrame(), x.size() - pos);
+                if (rec.push (x.data() + pos, n))
+                {
+                    const auto& s = rec.semitoneSpectrum();
+                    feats.insert (feats.end(), s.begin(), s.end());
+                    const RefLabel* r = refAt (it.ref, (double) (pos + (size_t) n) / it.sr);
+                    int16_t l = -1;
+                    if (r != nullptr && r->triad == Triad::N)
+                        l = 24;
+                    else if (r != nullptr && (r->triad == Triad::Maj || r->triad == Triad::Min))
+                        l = (int16_t) (r->root + (r->triad == Triad::Min ? 12 : 0));
+                    labs.push_back (l);
+                }
+                pos += (size_t) n;
+            }
+            std::ofstream (fs::path (outDir) / (name + ".f32"), std::ios::binary).write ((const char*) feats.data(), (std::streamsize) (feats.size() * sizeof (float)));
+            std::ofstream (fs::path (outDir) / (name + ".lab"), std::ios::binary).write ((const char*) labs.data(), (std::streamsize) (labs.size() * sizeof (int16_t)));
+            idx << name << "," << set << "," << group << "," << labs.size() << "," << (double) rec.hopSize() / it.sr << "\n";
+        };
+        for (const auto& it : gsItems) // grupo = guitarrista (validación cruzada)
+            dump (it, "guitarset", it.name.substr (0, 2), it.audio, "gs_" + it.name);
+        for (size_t i = 0; i < syn.size(); ++i)
+        {
+            dump (syn[i], "sintetico", "syn", syn[i].audio, "syn_" + std::to_string (i));
+            std::vector<float> mix = syn[i].audio;
+            const float g = 1.4f * rms (syn[i].audio) / (rms (syn[i].leadAudio) + 1e-9f);
+            for (size_t k = 0; k < mix.size(); ++k)
+                mix[k] += g * syn[i].leadAudio[k];
+            dump (syn[i], "sintetico_voz", "syn", mix, "synv_" + std::to_string (i));
+        }
+        for (const auto& it : dagItems) // CC BY-NC-SA: solo evaluación, nunca entrenamiento
+            dump (it, "dagstuhl_solo_eval", "dag", it.audio, "dag_" + it.name);
+        std::printf ("Exportadas %zu piezas de GuitarSet, %zu sintéticas (×2) y %zu de Dagstuhl en %s.\n", gsItems.size(), syn.size(), dagItems.size(), outDir.c_str());
+        return 0;
+    }
     if (mode == "diag")
     {
         std::map<std::string, double> confusion;

@@ -3,3 +3,4 @@ build*/
 .vs/
 data/
 poc_audio/
+.venv-ml/
