@@ -11,6 +11,7 @@
 - Preparación del modelo de acordes (PoC-7/8): entorno `.venv-ml` (Python 3.15, PyTorch 2.16 + CUDA 13.2, numpy, onnx; instalado con aprobación del usuario) y modo `export` de VcPocChords (espectro por semitono + etiqueta por trama, en `data/features`). Entrenamiento pendiente de la orden del usuario.
 - D-065: proyecto de uso privado, se admiten recursos GPL y NC. Script `tools/train_chords.py` preparado, sin entrenar. Corregido el número de combinaciones del barrido de la PoC-5 (36, no 72).
 - Entrenamientos de acordes, CLONE e INDEPENDENT preparados y comprobados sin entrenar (`entrenar.bat`, `docs/ENTRENAMIENTOS.md`). Datos de voz: 112,5 h y 60 cantantes. D-067 y D-068.
+- Modelo de acordes (CRNN) entrenado por orden del usuario: 72,4 % en GuitarSet con progresiones no vistas (plantillas 66,0 %, RNF-11 75 %), 82,4 % con guitarristas no vistos y 58,7 % en coro (plantillas 61,4 %). D-069 propuesta.
 - Confirmadas por el usuario: D-051 (RNF-01 ≤ 10 ms en todos los registros; RNF-02 por registro desde la llegada a la nota) y D-054 (puerta de entrada configurable, nuevo RF-AN-08).
 
 ## [Etapa 3] 21-12-2026 — Arquitectura (validada)

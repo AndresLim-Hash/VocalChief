@@ -1,6 +1,6 @@
 # VocalChief: entrenamientos (PoC-7/8)
 
-Preparado y comprobado el 22-12-2026. **No se ha entrenado nada**: espera la orden del usuario.
+Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). CLONE e INDEPENDENT esperan la orden del usuario.
 
 Desde la carpeta del proyecto, en PowerShell:
 

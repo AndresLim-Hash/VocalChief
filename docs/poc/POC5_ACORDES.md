@@ -102,6 +102,26 @@ Temperley es mejor que Krumhansl. Desde la voz sola, la tonalidad es una **estim
   - con poca confianza, mantiene el acorde anterior;
   - se recomiendan las fuentes MIDI o Progresión, o capturar y corregir (flujos C y D), en jazz, funk y coros (KI-013, KI-014).
 
+## Modelo entrenado (22-12-2026)
+
+CRNN causal de `tools/train_chords.py`: 216 761 parámetros, 0,85 MB en ONNX, 4000 pasos por partición, una sola semilla. WCSR majmin causal estricto, con las mismas etiquetas y exclusiones que las plantillas:
+
+| Conjunto | Plantillas | CRNN, **progresiones no vistas** (RNF-11) | CRNN, guitarristas no vistos |
+|---|---|---|---|
+| **GuitarSet** | 66,0 % | **72,4 %** ❌ | 82,4 % |
+| Rock | 80,8 % | 82,1 % | 89,3 % |
+| Cantautor | 80,4 % | 82,9 % | 90,0 % |
+| Bossa nova | 61,3 % | 72,8 % | 85,0 % |
+| Jazz | 55,4 % | 62,4 % | 75,8 % |
+| Funk | 44,7 % | 57,5 % | 69,4 % |
+| Coro Dagstuhl, obra no vista | **61,4 %** | (55,8 %) | 58,7 % |
+
+- **RNF-11 sigue sin cumplirse:** faltan 2,6 puntos. La mejora sobre las plantillas es de 6,4 puntos, concentrada en funk, bossa y jazz.
+- **El 82,4 % no cuenta para RNF-11.** Los guitarristas de prueba tocan progresiones que el modelo ya ha visto. Los 10 puntos de diferencia indican que aprende en parte las progresiones: 15 distintas son pocas.
+- **En el coro es algo peor que las plantillas.** La cifra comparable es 58,7 %, con cada obra una vez; en la validación por progresión, *una de las obras* cuenta doble (3 particiones, 2 obras).
+- **Sin medir:** el sintético (está siempre en el entrenamiento), la variación entre semillas y el coste en CPU con ONNX Runtime (PoC-8).
+- El modelo final (`data/models/acordes.onnx`) usa todos los datos, así que no tiene cifra propia. El ONNX es válido y funciona trama a trama.
+
 ## Decisiones propuestas
 
 D-061 (reconocedor de acordes) y D-062 (tonalidad), en `DECISION_LOG.md`.
