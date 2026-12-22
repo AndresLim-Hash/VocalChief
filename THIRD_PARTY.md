@@ -10,3 +10,18 @@ Cada dependencia lleva su LICENSE en su carpeta. La licencia se comprueba al imp
 | Signalsmith Linear | 0.6.4 | `external/signalsmith-linear-0.6.4` | MIT (© 2025 Signalsmith Audio) | FFT/STFT que usa Signalsmith Stretch | `LICENSE.txt` leído el 21-12-2026 |
 
 Signalsmith se copió de la copia publicada en ReAnima (`Reanima/external/`, solo lectura), la misma versión que usa ese proyecto.
+
+## Entrenamiento (fuera de git; no va en el binario)
+
+| Recurso | Licencia | Uso | Verificado |
+|---|---|---|---|
+| GuitarSet v1.1.0 | CC BY 4.0 | Modelo de acordes | Zenodo 3371780, 21-12-2026 |
+| Dagstuhl ChoirSet v1.2.3 | CC BY-NC-SA 4.0 | Modelo de acordes, evaluación | Zenodo 4618287 |
+| GTSinger (canto) | CC BY-NC-SA 4.0 y condiciones propias (D-067) | CLONE e INDEPENDENT | Tarjeta y `dataset_license.md`, 22-12-2026 |
+| VocalSet | CC BY 4.0 | CLONE e INDEPENDENT | Zenodo 10200775, 22-12-2026 |
+| Choral Singing Dataset | CC BY-NC 4.0 | Evaluación de armonías reales; no se entrena con ellos (diafonía entre micros) | Zenodo 2649950, 22-12-2026 |
+| ESMUC Choir Dataset v1.0.0 | CC BY-NC 4.0 | Evaluación de armonías reales; no se entrena con ellos (diafonía entre micros) | Zenodo 5848990, 22-12-2026 |
+| Cantoría v1.0.0 | CC BY-NC 4.0 | Evaluación de armonías reales; no se entrena con ellos (diafonía entre micros) | Zenodo 5878677, 22-12-2026 |
+| ContentVec (`lengyue233/content-vec-best`) | MIT según su tarjeta | Contenido de INDEPENDENT; **iría con el plugin** | 22-12-2026 |
+
+Los modelos entrenados con datos NC son para uso privado (D-065).

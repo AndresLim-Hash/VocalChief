@@ -118,3 +118,8 @@ add_test(NAME harmony COMMAND VcPocHarmony)
 add_executable(VcPocChords tests/poc/PocChords.cpp)
 target_link_libraries(VcPocChords PRIVATE vc_core)
 target_compile_options(VcPocChords PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
+
+# PoC-7: F0 de los datos de entrenamiento de voz, con el detector del plugin.
+add_executable(VcF0Export tests/poc/F0Export.cpp)
+target_link_libraries(VcF0Export PRIVATE vc_core)
+target_compile_options(VcF0Export PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)

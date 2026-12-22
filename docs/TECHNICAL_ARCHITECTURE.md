@@ -181,7 +181,8 @@ Datasets (D-026):
 | Dagstuhl ChoirSet | **CC BY-NC-SA 4.0** según el campo de licencia de Zenodo (v1.2.3, registro 4618287); no CC BY como decían las fuentes secundarias | ✅ Válida para evaluación y entrenamiento en uso privado (D-065). ❌ No se pueden incluir sus datos ni modelos entrenados con ella en un producto comercial |
 | Vocadito | CC BY 4.0 (Zenodo, registro 5578807) | ✅ Verificada al descargar (21-12-2026) |
 | GuitarSet v1.1.0 | **CC BY 4.0** (campo de licencia de Zenodo, registro 3371780) | ✅ Verificada al descargar (21-12-2026): anotaciones y audio de micro (696 MB, MD5 verificado). Permite incluso uso comercial con atribución |
-| ESMUC Choir | **Licencia no encontrada**; un póster de 2020 lo marcaba como privado ([Zenodo](https://zenodo.org/records/5848990)) | ❌ No usar hasta confirmarla |
+| ESMUC Choir, Cantoría, Choral Singing Dataset | **CC BY-NC 4.0** (campo de licencia de Zenodo) | ✅ Verificadas al descargar (22-12-2026). Uso privado (D-065) |
+| GTSinger, VocalSet | CC BY-NC-SA 4.0 y CC BY 4.0 | ✅ Verificadas al descargar (22-12-2026); condiciones en D-067 |
 
 ---
 
