@@ -171,14 +171,14 @@ Arrangement (inmutable, del compositor)
 | Red pequeña en tiempo real | RTNeural (solo si hace falta) | BSD-3 | Etapa 1 (fuente secundaria) |
 | F0 neuronal STUDIO | SwiftF0 (ONNX) | Código MIT; **datos parcialmente no comerciales** | ⚠️ Válido para uso interno; si se comercializara, reentrenarlo (R9) |
 | FIFO / snapshot | **Propios** (`rt/`), sin dependencia | propia | — |
-| Excluidos del binario (D-027) | Rubber Band, aubio, Essentia, NNLS/Chordino, vocoders openvpi | GPL/AGPL/NC | Solo como referencia de laboratorio |
+| Disponibles para uso privado (D-065; antes excluidos por D-027) | Rubber Band, aubio, Essentia, NNLS/Chordino, vocoders openvpi | GPL/AGPL/NC | Utilizables mientras el plugin no se distribuya |
 
 Datasets (D-026):
 
 | Dataset | Licencia | Estado |
 |---|---|---|
 | Vocadito | Creative Commons, sin versión confirmada ([Zenodo](https://zenodo.org/records/5557945)) | ⚠️ Comprobar el campo de licencia de Zenodo al descargarlo |
-| Dagstuhl ChoirSet | **CC BY-NC-SA 4.0** según el campo de licencia de Zenodo (v1.2.3, registro 4618287); no CC BY como decían las fuentes secundarias | ✅ Válida para evaluación interna. ❌ No se pueden incluir sus datos ni modelos entrenados con ella en un producto comercial |
+| Dagstuhl ChoirSet | **CC BY-NC-SA 4.0** según el campo de licencia de Zenodo (v1.2.3, registro 4618287); no CC BY como decían las fuentes secundarias | ✅ Válida para evaluación y entrenamiento en uso privado (D-065). ❌ No se pueden incluir sus datos ni modelos entrenados con ella en un producto comercial |
 | Vocadito | CC BY 4.0 (Zenodo, registro 5578807) | ✅ Verificada al descargar (21-12-2026) |
 | GuitarSet v1.1.0 | **CC BY 4.0** (campo de licencia de Zenodo, registro 3371780) | ✅ Verificada al descargar (21-12-2026): anotaciones y audio de micro (696 MB, MD5 verificado). Permite incluso uso comercial con atribución |
 | ESMUC Choir | **Licencia no encontrada**; un póster de 2020 lo marcaba como privado ([Zenodo](https://zenodo.org/records/5848990)) | ❌ No usar hasta confirmarla |

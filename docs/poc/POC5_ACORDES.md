@@ -38,10 +38,11 @@ Todo es código propio y sin dependencias (D-027: Chordino/NNLS es GPL y no se u
 - 6 guitarristas y 5 estilos: bossa nova (BN), funk, jazz, rock y cantautor (SS).
 - La referencia son los **acordes tocados** que anota el dataset (y, aparte, los de la partitura), reducidos a majmin.
 - Es el conjunto **real instrumental** de RNF-11.
+- `kappa` se eligió mirando también este conjunto, así que el 66 % es ligeramente optimista (con el valor anterior era un 63 %).
 
 ## Resultados
 
-Parámetros finales: penalización de 7ª 0,04, cambio 0,02 por trama, kappa 20 y bajo 0,12. Salen de un barrido de 72 combinaciones con los cuatro conjuntos (`resultados_poc5.md`).
+Parámetros finales: penalización de 7ª 0,04, cambio 0,02 por trama, kappa 20 y bajo 0,12. Salen de un barrido de 36 combinaciones con los cuatro conjuntos (`resultados_poc5.md`).
 
 | Conjunto | WCSR majmin **causal** | + 100 ms | + 250 ms | Al beat | Raíz | CPU |
 |---|---|---|---|---|---|---|
@@ -62,7 +63,7 @@ Parámetros finales: penalización de 7ª 0,04, cambio 0,02 por trama, kappa 20 
   - En pop, rock y cantautor, que son el uso principal de un armonizador vocal, se supera el 80 %.
   - Bossa, jazz y funk usan voicings sin raíz, tensiones, acordes de 2–3 notas apagadas y cambios cada 2 beats.
   - Hay mucha diferencia entre guitarristas: el guitarrista 03 se queda por debajo del 35 % en jazz y en funk.
-- **Es un techo del método, no de ajuste.** Ninguna de las 72 combinaciones pasa del 66 % en GuitarSet ni del 64 % en el coro.
+- **Es un techo del método, no de ajuste.** Ninguna de las 36 combinaciones pasa del 66 % en GuitarSet ni del 64 % en el coro.
 - **Coro:**
   - Errores principales: confusión con el relativo (m → +3), con el acorde de 3ª (M → +4m) y del modo (M → 0m).
   - Causas: vibrato, reverberación de sala y notas de paso.
@@ -93,7 +94,7 @@ Temperley es mejor que Krumhansl. Desde la voz sola, la tonalidad es una **estim
   - Solo se cumple en el sintético (92 %) y, dentro de GuitarSet, en **rock y cantautor (80–81 %)**.
 - **El método de plantillas y HMM está en su techo.** Para pasar del 75 % en estilos con tensiones hace falta un modelo entrenado.
 - **CRNN propio:** ahora sí se justifica, y GuitarSet (CC BY 4.0) **permite entrenarlo**.
-  - Protocolo: validación cruzada por guitarrista (6 particiones), más el sintético como aumento de datos.
+  - Protocolo (D-066): validación cruzada por guitarrista y por progresión, más el sintético como aumento de datos. Todos los guitarristas tocan las mismas progresiones, así que la segunda es la que cuenta.
   - Entrenar requiere un entorno de aprendizaje automático (Python con PyTorch, exportado a ONNX). Instalarlo es tu decisión.
   - Encaja con las PoC-7/8 (motor ONNX en tiempo real).
 - **Mientras tanto** (D-061 sigue valiendo como base causal y barata):
