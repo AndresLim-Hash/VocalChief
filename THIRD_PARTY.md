@@ -18,6 +18,7 @@ Signalsmith se copió de la copia publicada en ReAnima (`Reanima/external/`, sol
 | GuitarSet v1.1.0 | CC BY 4.0 | Modelo de acordes | Zenodo 3371780, 21-12-2026 |
 | Dagstuhl ChoirSet v1.2.3 | CC BY-NC-SA 4.0 | Modelo de acordes, evaluación | Zenodo 4618287 |
 | GTSinger (canto) | CC BY-NC-SA 4.0 y condiciones propias (D-067) | CLONE e INDEPENDENT | Tarjeta y `dataset_license.md`, 22-12-2026 |
+| M4Singer | CC BY-NC-SA 4.0 y condiciones propias (D-067) | CLONE e INDEPENDENT | Repositorio oficial, 22-12-2026; CRC del zip |
 | VocalSet | CC BY 4.0 | CLONE e INDEPENDENT | Zenodo 10200775, 22-12-2026 |
 | Choral Singing Dataset | CC BY-NC 4.0 | Evaluación de armonías reales; no se entrena con ellos (diafonía entre micros) | Zenodo 2649950, 22-12-2026 |
 | ESMUC Choir Dataset v1.0.0 | CC BY-NC 4.0 | Evaluación de armonías reales; no se entrena con ellos (diafonía entre micros) | Zenodo 5848990, 22-12-2026 |

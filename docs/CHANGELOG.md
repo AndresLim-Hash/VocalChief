@@ -10,7 +10,7 @@
 - PoC-5 (`experimental/poc-5`): `ChordRecognizer` (croma propio, plantillas y HMM causal, seguimiento de la deriva de afinación) y `KeyEstimator` (Temperley). RNF-11 cumplido en sintético (92,3 % sidechain, 89,1 % mezcla) pero no con audio real: GuitarSet 66 % (rock y cantautor 80 %), coro a capela 61 %. GuitarSet v1.1.0 (CC BY 4.0) descargado (D-063). `docs/poc/POC5_ACORDES.md`; D-061 a D-063; KI-013 a KI-015. Conversor `tools/guitarset_to_csv.py`. El corpus de la PoC-6 pasa a `tests/poc/HarmonyCorpus.h`.
 - Preparación del modelo de acordes (PoC-7/8): entorno `.venv-ml` (Python 3.15, PyTorch 2.16 + CUDA 13.2, numpy, onnx; instalado con aprobación del usuario) y modo `export` de VcPocChords (espectro por semitono + etiqueta por trama, en `data/features`). Entrenamiento pendiente de la orden del usuario.
 - D-065: proyecto de uso privado, se admiten recursos GPL y NC. Script `tools/train_chords.py` preparado, sin entrenar. Corregido el número de combinaciones del barrido de la PoC-5 (36, no 72).
-- Entrenamientos de acordes, CLONE e INDEPENDENT preparados y comprobados sin entrenar (`entrenar.bat`, `docs/ENTRENAMIENTOS.md`). Datos de voz: 83,5 h y 40 cantantes. D-067 y D-068.
+- Entrenamientos de acordes, CLONE e INDEPENDENT preparados y comprobados sin entrenar (`entrenar.bat`, `docs/ENTRENAMIENTOS.md`). Datos de voz: 112,5 h y 60 cantantes. D-067 y D-068.
 - Confirmadas por el usuario: D-051 (RNF-01 ≤ 10 ms en todos los registros; RNF-02 por registro desde la llegada a la nota) y D-054 (puerta de entrada configurable, nuevo RF-AN-08).
 
 ## [Etapa 3] 21-12-2026 — Arquitectura (validada)

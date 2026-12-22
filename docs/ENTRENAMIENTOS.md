@@ -11,7 +11,7 @@ Desde la carpeta del proyecto, en PowerShell:
 | `.\entrenar.bat clone` | Vocoder CLONE, 200 000 pasos | ~21 h |
 | `.\entrenar.bat independent` | Banco de voces, 100 000 pasos. Después de CLONE | ~3,5 h |
 | `.\entrenar.bat todo` | Los tres, en ese orden | ~25 h |
-| `.\entrenar.bat preparar` | Convierte datos de voz nuevos (por ejemplo, M4Singer) | según los datos |
+| `.\entrenar.bat preparar` | Convierte datos de voz nuevos (solo lo que falte) | según los datos |
 
 Los tiempos salen de medir unos pocos pasos sin actualizar los pesos. CLONE e INDEPENDENT guardan cada 2000 pasos y continúan solos; acordes empieza de nuevo si se corta.
 
@@ -20,12 +20,12 @@ Los tiempos salen de medir unos pocos pasos sin actualizar los pesos. CLONE e IN
 | Modelo | Entrenamiento | Prueba |
 |---|---|---|
 | Acordes | GuitarSet, sintético con y sin voz, Dagstuhl (`data/features`) | Progresiones no vistas (cifra de RNF-11, D-066) y guitarristas no vistos |
-| CLONE | 75,2 h, 36 cantantes (GTSinger, VocalSet) | 8,3 h de 4 cantantes que el modelo no ve |
-| INDEPENDENT | 79,3 h, 40 cantantes | 4,2 h de canciones no vistas |
+| CLONE | 104,2 h, 56 cantantes (GTSinger, M4Singer, VocalSet) | 8,3 h de 4 cantantes que el modelo no ve |
+| INDEPENDENT | 107,0 h, 60 cantantes | 5,6 h de canciones no vistas |
 
-- 30 686 archivos comprobados (tamaños de audio, F0 y ContentVec); 0,07 % de tramas de VocalSet con una F0 imposible, sin corregir.
+- 51 577 archivos comprobados (tamaños de audio, F0 y ContentVec); 0,07 % de tramas de VocalSet con una F0 imposible, sin corregir.
 - Los coros (CSD, ESMUC, Cantoría, Dagstuhl) no entran en los modelos de voz por la diafonía entre micros.
-- M4Singer pendiente por la cuota de Google Drive. Añadirlo cambia el banco: hay que hacerlo **antes** de entrenar INDEPENDENT.
+- Añadir cantantes cambia el banco: hay que hacerlo **antes** de entrenar INDEPENDENT.
 
 ## Qué se decide al terminar
 
