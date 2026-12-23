@@ -1,6 +1,6 @@
 # VocalChief: entrenamientos (PoC-7/8)
 
-Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). CLONE e INDEPENDENT esperan la orden del usuario.
+Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: parado en el paso 98 000 de 200 000** (23-12-2026), pendiente de escucha. INDEPENDENT espera la orden del usuario.
 
 Desde la carpeta del proyecto, en PowerShell:
 
@@ -33,3 +33,21 @@ Los tiempos salen de medir unos pocos pasos sin actualizar los pesos. CLONE e IN
 - **CLONE:** escucha de `data/models/clone/escucha` (de −12 a +12 semitonos) frente al HQ de la PoC-4.
 - **INDEPENDENT:** escucha de `data/models/independent/escucha`. Si el timbre suena promediado, el siguiente paso sería un modelo generativo (flow matching) en lugar de la pérdida L1.
 - Todos: coste en CPU con ONNX Runtime en C++ (PoC-8), que aún no se ha medido.
+
+## CLONE a mitad de entrenamiento (paso 98 000, 23-12-2026)
+
+La distancia espectral en cantantes no vistos está plana: 0,560 / 0,560 / 0,559 / 0,560 en los pasos 20 000 a 80 000 y 0,555 en el 98 000.
+
+`tools/ml/compare_clone.py` compara CLONE con el HQ de la PoC-4 en un fragmento de 6 s de cada uno de los 4 cantantes no vistos (WAV en `data/models/clone/comparacion`: original, CLONE y HQ seguidos):
+
+| Intervalo | Error de tono mediano, CLONE / HQ (cents) | Nivel, CLONE / HQ (dB) | Diferencia de timbre, CLONE / HQ (dB) |
+|---|---|---|---|
+| −12 | 1,5 / 2,7 | −0,8 / +0,1 | 3,3 / 5,7 |
+| −7 | 1,4 / 1,5 | −0,8 / 0,0 | 2,9 / 5,3 |
+| −3 | 1,4 / 1,5 | −0,5 / −0,1 | 2,4 / 3,8 |
+| +3 | 1,4 / 1,8 | −0,4 / −0,1 | 2,9 / 3,8 |
+| +7 | 1,3 / 2,3 | −2,4 / 0,0 | 4,7 / 6,0 |
+| +12 | 1,7 / 3,1 | −0,9 / −0,1 | 6,6 / 8,5 |
+
+- La diferencia de timbre usa la misma envolvente que CLONE recibe como entrada, así que **le favorece**. La muestra es pequeña (4 fragmentos). Nada de esto mide naturalidad: decide la escucha.
+- A +12, CLONE conserva el tono en el 97,0 % de las tramas (HQ 99,8 %).

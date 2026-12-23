@@ -123,3 +123,9 @@ target_compile_options(VcPocChords PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 
 add_executable(VcF0Export tests/poc/F0Export.cpp)
 target_link_libraries(VcF0Export PRIVATE vc_core)
 target_compile_options(VcF0Export PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
+
+
+# PoC-7: HQ de la PoC-4 sobre los mismos fragmentos que CLONE (tools/ml/compare_clone.py).
+add_executable(VcHqRender tests/poc/HqRender.cpp)
+target_link_libraries(VcHqRender PRIVATE vc_core)
+target_compile_options(VcHqRender PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
