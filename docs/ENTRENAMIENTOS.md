@@ -1,6 +1,6 @@
 # VocalChief: entrenamientos (PoC-7/8)
 
-Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: parado en el paso 98 000 de 200 000** (23-12-2026), pendiente de escucha. INDEPENDENT espera la orden del usuario.
+Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: parado en el paso 98 000 de 200 000** (23-12-2026), escuchado por el usuario: suena mejor que el HQ. INDEPENDENT espera la orden del usuario.
 
 Desde la carpeta del proyecto, en PowerShell:
 
@@ -51,3 +51,4 @@ La distancia espectral en cantantes no vistos está plana: 0,560 / 0,560 / 0,559
 
 - La diferencia de timbre usa la misma envolvente que CLONE recibe como entrada, así que **le favorece**. La muestra es pequeña (4 fragmentos). Nada de esto mide naturalidad: decide la escucha.
 - A +12, CLONE conserva el tono en el 97,0 % de las tramas (HQ 99,8 %).
+- **Escucha del usuario (23-12-2026): CLONE suena mejor que el HQ.** Es el criterio de D-068, a falta de medir la CPU (PoC-8).
