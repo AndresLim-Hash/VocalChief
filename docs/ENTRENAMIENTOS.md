@@ -70,3 +70,11 @@ Distancia espectral en cantantes no vistos: 0,551 (140 000), 0,549 (160 000) y 0
 - **A +12 ha empeorado respecto al 98 000.** El detector de F0 lee una octava por debajo del objetivo en el 37,5 % de las tramas del tenor (17,0 % en el 98 000) y en el 18,4 % de la soprano (9,8 %); en los otros dos, 0–2,5 %. El HQ, 0 % en los cuatro. Puede ser un salto real o energía entre armónicos que confunde al detector: decide la escucha. Hasta +7, como mucho el 1,6 %.
 - Escucha: `data/models/clone/comparacion_final` (original, final, 98 000 y HQ seguidos). El 98 000 se conserva en `paso_98000`.
 - **Escucha del usuario (24-12-2026): el HQ es claramente el mejor; ninguno de los dos CLONE vale** (D-070).
+
+## INDEPENDENT sobre HQ, sin CLONE (prueba parcial, paso 8000, 24-12-2026)
+
+`tools/ml/test_independent_hq.py`: el HQ transpone y un filtro por trama (máximo ±12 dB) lleva su envolvente a la que predice INDEPENDENT para otra voz. 4 leads de canciones no vistas, −3/+3/+7 y 2 timbres por lead.
+
+- Tono: igual que el HQ solo (error mediano 1,8–2,5 frente a 1,5–2,2 cents; saltos de más de media octava, 0,6–1,1 % en ambos).
+- Distancia al timbre medio real de la voz de destino: de 6,4 a 4,1 dB; mejora en 24 de 24. Mide el color medio, no el parecido ni la naturalidad.
+- El modelo lleva el 8 % de los pasos. Falta la escucha del usuario (`data/models/independent/prueba_hq/audios`).
