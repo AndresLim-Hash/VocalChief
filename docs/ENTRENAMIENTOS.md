@@ -13,7 +13,7 @@ Desde la carpeta del proyecto, en PowerShell:
 | `.\entrenar.bat todo` | Los tres, en ese orden | ~25 h |
 | `.\entrenar.bat preparar` | Convierte datos de voz nuevos (solo lo que falte) | según los datos |
 
-Los tiempos salen de medir unos pocos pasos sin actualizar los pesos. CLONE e INDEPENDENT guardan cada 2000 pasos y continúan solos; acordes empieza de nuevo si se corta.
+Los tiempos salen de medir unos pocos pasos sin actualizar los pesos. CLONE guarda cada 1000 pasos e INDEPENDENT cada 2000, y continúan solos; acordes empieza de nuevo si se corta.
 
 ## Datos
 

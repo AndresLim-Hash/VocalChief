@@ -135,7 +135,7 @@ def train(a, rows, dev):
             print(f"paso {step}/{a.pasos}: generador {lg.item():.3f}, discriminador {ld.item() if ld is not None else 0:.3f}, {(time.time() - t0) / 60:.0f} min", flush=True)
             if not torch.isfinite(lg):
                 raise SystemExit("Pérdida no finita: se conserva el último punto de control.")
-        if step % 2000 == 0 or step == a.pasos:
+        if step % 1000 == 0 or step == a.pasos:
             save(ck, step, **mods)
         if step % 20000 == 0:
             evaluate(t, rows, dev, wavs=0)
