@@ -1,6 +1,6 @@
 # VocalChief: entrenamientos (PoC-7/8)
 
-Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: retomado desde el paso 188 000 de 200 000** (24-12-2026), tras los errores de la GPU y un cuelgue del PC (KI-016); en el 98 000 ya sonaba mejor que el HQ según el usuario. INDEPENDENT, ordenado para cuando CLONE termine.
+Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: entrenado** (200 000 pasos, 24-12-2026), a falta de la escucha final. **INDEPENDENT: en marcha** desde el 24-12-2026.
 
 Desde la carpeta del proyecto, en PowerShell:
 
@@ -53,3 +53,19 @@ La distancia espectral en cantantes no vistos está plana: 0,560 / 0,560 / 0,559
 - La diferencia de timbre usa la misma envolvente que CLONE recibe como entrada, así que **le favorece**. La muestra es pequeña (4 fragmentos). Nada de esto mide naturalidad: decide la escucha.
 - A +12, CLONE conserva el tono en el 97,0 % de las tramas (HQ 99,8 %).
 - **Escucha del usuario (23-12-2026): CLONE suena mejor que el HQ.** Es el criterio de D-068, a falta de medir la CPU (PoC-8).
+
+## CLONE final (paso 200 000, 24-12-2026)
+
+Distancia espectral en cantantes no vistos: 0,551 (140 000), 0,549 (160 000) y 0,546–0,547 al final (0,555 en el 98 000). Mismos 4 fragmentos:
+
+| Intervalo | Error de tono mediano, final / HQ (cents) | Nivel, final / HQ (dB) | Diferencia de timbre, final / HQ (dB) |
+|---|---|---|---|
+| −12 | 1,4 / 2,7 | −0,7 / +0,1 | 3,2 / 5,7 |
+| −7 | 1,3 / 1,5 | −0,8 / 0,0 | 2,9 / 5,3 |
+| −3 | 1,2 / 1,5 | −0,6 / −0,1 | 2,4 / 3,8 |
+| +3 | 1,3 / 1,8 | −0,5 / −0,1 | 2,9 / 3,8 |
+| +7 | 1,5 / 2,3 | −2,8 / 0,0 | 4,6 / 6,0 |
+| +12 | 2,4 / 3,1 | −1,1 / −0,1 | 6,0 / 8,5 |
+
+- **A +12 ha empeorado respecto al 98 000.** El detector de F0 lee una octava por debajo del objetivo en el 37,5 % de las tramas del tenor (17,0 % en el 98 000) y en el 18,4 % de la soprano (9,8 %); en los otros dos, 0–2,5 %. El HQ, 0 % en los cuatro. Puede ser un salto real o energía entre armónicos que confunde al detector: decide la escucha. Hasta +7, como mucho el 1,6 %.
+- Escucha: `data/models/clone/comparacion_final` (original, final, 98 000 y HQ seguidos). El 98 000 se conserva en `paso_98000`.
