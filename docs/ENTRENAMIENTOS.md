@@ -1,6 +1,6 @@
 # VocalChief: entrenamientos (PoC-7/8)
 
-Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: entrenado** (200 000 pasos, 24-12-2026), a falta de la escucha final. **INDEPENDENT: en marcha** desde el 24-12-2026.
+Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: entrenado** (200 000 pasos, 24-12-2026) y **descartado** tras la escucha del usuario: el HQ es mejor (D-070). **INDEPENDENT: en marcha** desde el 24-12-2026.
 
 Desde la carpeta del proyecto, en PowerShell:
 
@@ -69,3 +69,4 @@ Distancia espectral en cantantes no vistos: 0,551 (140 000), 0,549 (160 000) y 0
 
 - **A +12 ha empeorado respecto al 98 000.** El detector de F0 lee una octava por debajo del objetivo en el 37,5 % de las tramas del tenor (17,0 % en el 98 000) y en el 18,4 % de la soprano (9,8 %); en los otros dos, 0–2,5 %. El HQ, 0 % en los cuatro. Puede ser un salto real o energía entre armónicos que confunde al detector: decide la escucha. Hasta +7, como mucho el 1,6 %.
 - Escucha: `data/models/clone/comparacion_final` (original, final, 98 000 y HQ seguidos). El 98 000 se conserva en `paso_98000`.
+- **Escucha del usuario (24-12-2026): el HQ es claramente el mejor; ninguno de los dos CLONE vale** (D-070).
