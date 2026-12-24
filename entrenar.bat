@@ -2,6 +2,7 @@
 rem Entrenamientos de VocalChief. Todos se pueden cortar con Ctrl+C; CLONE e INDEPENDENT continuan donde se quedaron.
 rem   entrenar.bat preparar      convierte los datos de voz descargados (solo lo que falte)
 rem   entrenar.bat comprobar     comprueba datos y modelos, no entrena
+rem   entrenar.bat gpu           prueba de estabilidad de la grafica (1 min)
 rem   entrenar.bat acordes       modelo de acordes (validacion cruzada y modelo final)
 rem   entrenar.bat clone         vocoder CLONE
 rem   entrenar.bat independent   voces INDEPENDENT (despues de clone)
@@ -12,6 +13,7 @@ set "PY=.venv-ml\Scripts\python.exe"
 set "PYTHONUTF8=1"
 if "%1"=="preparar" goto :preparar
 if "%1"=="comprobar" goto :comprobar
+if "%1"=="gpu" goto :gpu
 if "%1"=="acordes" goto :acordes
 if "%1"=="clone" goto :clone
 if "%1"=="independent" goto :independent
@@ -23,6 +25,10 @@ exit /b 1
 %PY% -W ignore tools\ml\prepare.py audio || goto :fail
 build\VcF0Export.exe data\voces44 || goto :fail
 %PY% -W ignore tools\ml\prepare.py contenido || goto :fail
+exit /b 0
+
+:gpu
+%PY% tools\ml\check_gpu.py || goto :fail
 exit /b 0
 
 :comprobar

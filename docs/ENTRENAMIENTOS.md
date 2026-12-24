@@ -1,12 +1,13 @@
 # VocalChief: entrenamientos (PoC-7/8)
 
-Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: parado en el paso 98 000 de 200 000** (23-12-2026), escuchado por el usuario: suena mejor que el HQ. INDEPENDENT espera la orden del usuario.
+Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: parado en el paso 173 000 de 200 000** (24-12-2026) por errores de cálculo de la GPU (KI-016); en el 98 000 ya sonaba mejor que el HQ según el usuario. INDEPENDENT espera la orden del usuario.
 
 Desde la carpeta del proyecto, en PowerShell:
 
 | Orden | Qué hace | Tiempo en la RTX 3060 |
 |---|---|---|
 | `.\entrenar.bat comprobar` | Comprueba datos, modelos y exportación, sin entrenar | ~2 min |
+| `.\entrenar.bat gpu` | Prueba de estabilidad de la gráfica: debe dar 0 errores | ~1 min |
 | `.\entrenar.bat acordes` | Validación por progresión y por guitarrista, y modelo final | ~20 min |
 | `.\entrenar.bat clone` | Vocoder CLONE, 200 000 pasos | ~21 h |
 | `.\entrenar.bat independent` | Banco de voces, 100 000 pasos. Después de CLONE | ~3,5 h |
