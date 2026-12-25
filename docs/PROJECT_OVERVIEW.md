@@ -4,7 +4,7 @@
 
 - Brief original: [`docs/source/VOCALCHIEF_master_prompt.docx`](source/VOCALCHIEF_master_prompt.docx). Es la fuente de los requisitos confirmados (sección 2 del brief).
 - Decisiones de la Fase Cero: [`DECISION_LOG.md`](DECISION_LOG.md).
-- Estado actual: **Etapas 0–4 validadas. Etapa 5 (motor de audio y análisis) en curso**; informe en `docs/stage_reports/ETAPA_4_INFORME.md`.
+- Estado actual: **Etapas 0–4 validadas. Etapa 5 (motor de audio y análisis) pendiente de validar**; informe en `docs/stage_reports/ETAPA_5_INFORME.md`.
 
 ## Requisitos confirmados en el brief (resumen)
 

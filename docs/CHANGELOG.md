@@ -1,5 +1,14 @@
 # Changelog
 
+## [Etapa 5] 25-12-2026: motor de audio y análisis (0.5.0, pendiente de validar)
+- Nuevo `src/core/engine/LiveEngine.h`: un análisis, notas y cuatro voces PSOLA; modos Intervalo fijo, Diatónico y MIDI por voz; glide, puerta y nivel de consonantes.
+- Plugin: la lead estéreo pasa intacta; niveles, panorama, tonalidad, tesitura y alineación de la lead; ventana de trabajo con el análisis de la voz.
+- Corregidos KI-001 (bloques grandes) y KI-017 (voces perdidas en STEMS). KI-006 estudiado sin mejora.
+- PSOLA: granos alineados con los pulsos en las voces que suben (D-075).
+- VcHostTests reescrito para el motor real: 59 comprobaciones. VcPocReal: modos `lab`, `notas` y `escucha`.
+- Los estados guardados con el esqueleto 0.0.9 conservan solo «Salida» y «MIDI directo».
+- Informe en `docs/stage_reports/ETAPA_5_INFORME.md`.
+
 ## [Etapa 4] 25-12-2026: pruebas de concepto (validada)
 - PoC-9 (`experimental/poc-9`): plugin esqueleto con buses, MIDI, sidechain, H1–H4 y latencia; VcHostTests 42/42. Protocolo de Ableton en `docs/poc/POC9_HOST.md`.
 - PoC-1/2/3 (`experimental/poc-1-3`): detector F0 votado, notas con umbral adaptado al vibrato y PSOLA de latencia mínima para 4 voces. Medidos con voz sintética en `docs/poc/POC1_3_VOZ.md`.

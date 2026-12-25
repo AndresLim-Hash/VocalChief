@@ -4,12 +4,14 @@
 // (0 = sin voz). Notas: inicio_s,altura_Hz,duración_s.
 #include "../../src/core/analysis/NoteTracker.h"
 #include "../../src/core/analysis/PitchTracker.h"
+#include "../../src/core/engine/LiveEngine.h"
 #include "../../src/core/voice/PsolaShifter.h"
 #include "../../src/core/voice/HqShifter.h"
 #include "Wav.h"
 #include "WavRead.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -211,16 +213,17 @@ void evalTrackF0 (const Track& tr, vc::Register reg, vc::PitchMethod m, F0Acc& a
 //==============================================================================
 struct NoteAcc
 {
+    int flips = 0; // A → B → A en menos de 150 ms: la armonía daría un tirón
     int notes = 0, detected = 0, detectedTol = 0, spurious = 0, decisions = 0;
     std::vector<double> lat, latVoiced, latStable;
 };
 
-void evalTrackNotes (const Track& tr, const std::vector<vc::PitchFrame>& frames, int hop, int window, NoteAcc& acc)
+void evalTrackNotes (const Track& tr, const std::vector<vc::PitchFrame>& frames, int hop, int window, NoteAcc& acc, vc::NoteTracker::Params params = {})
 {
     if (tr.notes.empty())
         return;
     vc::NoteTracker nt;
-    nt.prepare (tr.sr / hop);
+    nt.prepare (tr.sr / hop, params);
     std::vector<std::pair<double, int>> dec;
     int last = -2;
     for (const auto& f : frames)
@@ -296,6 +299,8 @@ void evalTrackNotes (const Track& tr, const std::vector<vc::PitchFrame>& frames,
         }
         acc.detectedTol += found >= 0.0 || tol || std::abs (noteAt (nn.on) - midi) <= 1;
     }
+    for (size_t i = 2; i < dec.size(); ++i)
+        acc.flips += dec[i].second >= 0 && dec[i - 1].second >= 0 && dec[i].second == dec[i - 2].second && dec[i].first - dec[i - 1].first < 0.15;
     for (const auto& d : dec)
     {
         if (d.second < 0)
@@ -724,6 +729,39 @@ void runHq (const std::vector<Track>& tracks, const std::string& label, const st
 }
 
 //==============================================================================
+/** Etapa 5: ajustes del seguidor de notas con la misma F0 (KI-006). */
+void runNotes (const std::vector<Track>& tracks)
+{
+    struct Pre { std::vector<vc::PitchFrame> frames; int hop = 0, window = 0; };
+    std::vector<Pre> pre (tracks.size());
+    std::atomic<size_t> next { 0 };
+    std::vector<std::thread> pool;
+    for (int w = 0; w < 6; ++w)
+        pool.emplace_back ([&] {
+            for (size_t i; (i = next++) < tracks.size();)
+            {
+                F0Acc dummy;
+                evalTrackF0 (tracks[i], tracks[i].reg, vc::PitchMethod::Voted, dummy, &pre[i].frames, &pre[i].hop, &pre[i].window);
+            }
+        });
+    for (auto& t : pool)
+        t.join();
+    std::printf ("| Histéresis | Ventana | Exactas | Decisiones | Sin nota | Tirones | Desde ±50 c: mediana | p75 | p90 | Desde el inicio: mediana | p90 |\n|---|---|---|---|---|---|---|---|---|---|---|\n");
+    for (float window : { 25.0f, 35.0f })
+        for (float h : { 0.0f, 0.1f, 0.2f, 0.3f, 0.4f })
+        {
+            vc::NoteTracker::Params p;
+            p.hysteresis = h;
+            p.minDurationMs = window;
+            NoteAcc a;
+            for (size_t i = 0; i < tracks.size(); ++i)
+                evalTrackNotes (tracks[i], pre[i].frames, pre[i].hop, pre[i].window, a, p);
+            std::printf ("| %.1f | %.0f ms | %.1f %% | %d | %.1f %% | %d | %.0f | %.0f | %.0f ms | %.0f | %.0f ms |\n", h, window,
+                         100.0 * a.detected / std::max (1, a.notes), a.decisions, 100.0 * a.spurious / std::max (1, a.decisions), a.flips,
+                         percentile (a.latStable, 0.5), percentile (a.latStable, 0.75), percentile (a.latStable, 0.9), percentile (a.lat, 0.5), percentile (a.lat, 0.9));
+        }
+}
+
 /** Etapa 5: variantes de grano de PSOLA LIVE sobre los primeros 20 s de cada pista. */
 struct LabConfig { const char* name; float align, narrow; };
 
@@ -785,6 +823,87 @@ void runLab (std::vector<Track> tracks)
                          100.0 * (double) a.gross / n, 100.0 * (double) a.octDown / n, 10.0 * std::log10 ((a.eout + 1e-20) / (a.ein + 1e-20)),
                          a.segs ? a.lpcP / a.segs : 0.0, a.clar / (double) std::max (1LL, a.clarN));
         }
+}
+
+//==============================================================================
+/** Etapa 5, escucha a ciegas: original, versión PoC-3 y versión nueva de cada intervalo (8 s, mismo nivel), y la armonía
+    completa del motor LIVE en la tonalidad que mejor encaja con las notas anotadas. */
+void runListen (std::vector<Track>& tracks, const std::string& label, const std::string& audioDir)
+{
+    std::sort (tracks.begin(), tracks.end(), [] (auto& a, auto& b) { return a.medianF0 < b.medianF0; });
+    const char* tag[3] = { "grave", "media", "aguda" };
+    const size_t pick[3] = { 0, tracks.size() / 2, tracks.size() - 1 };
+    for (int p = 0; p < 3; ++p)
+    {
+        Track tr = tracks[pick[p]];
+        const auto first = std::find_if (tr.f0.begin(), tr.f0.end(), [] (double f) { return f > 0.0; });
+        const size_t from = (size_t) (std::max (0.0, tr.t[(size_t) (first - tr.f0.begin())] - 0.3) * tr.sr);
+        const size_t len = std::min (tr.x.size() - from, (size_t) (8.0 * tr.sr));
+        const std::string base = audioDir + "/E5_" + label + "_" + tag[p];
+        auto save = [&] (const std::string& name, std::vector<float> y, int channels) {
+            float peak = 1.0e-6f;
+            for (float v : y) peak = std::max (peak, std::abs (v));
+            if (peak > 0.95f) for (auto& v : y) v *= 0.95f / peak;
+            poc::writeWav (base + "_" + name + ".wav", y, channels, (int) tr.sr);
+        };
+        auto cut = [&] (const std::vector<float>& v) { return std::vector<float> (v.begin() + (long) from, v.begin() + (long) (from + len)); };
+        auto energy = [] (const std::vector<float>& v) { double e = 1.0e-12; for (float x : v) e += (double) x * x; return e; };
+        const auto dry = cut (tr.x);
+        save ("original", dry, 1);
+
+        const float semis[4] = { 3.0f, 4.0f, 7.0f, 12.0f };
+        std::vector<float> before[4], after[4];
+        int delay = 0;
+        runLabConfig ({ "", 0.0f, 0.0f }, tr, semis, before, delay);
+        runLabConfig ({ "", 0.1f, 0.6f }, tr, semis, after, delay);
+        for (int v = 0; v < 4; ++v)
+            for (auto* o : { &before[v], &after[v] })
+            {
+                auto y = cut (*o);
+                const float g = 0.8f * (float) std::sqrt (energy (dry) / energy (y)); // sin ventaja por volumen
+                for (auto& s : y) s *= g;
+                save (std::to_string ((int) semis[v]) + (o == &before[v] ? "_antes" : "_nueva"), y, 1);
+            }
+
+        // Tonalidad: la mayor o menor con más tiempo cantado dentro, a igualdad la que más canta su tónica y su 5ª.
+        std::array<double, 12> pc {};
+        for (double f : tr.f0)
+            if (f > 0.0) pc[(size_t) ((((int) std::lround (69.0 + 12.0 * std::log2 (f / 440.0))) % 12 + 12) % 12)] += 1.0;
+        vc::harmony::Scale key;
+        double best = -1.0;
+        for (int k = 0; k < 24; ++k)
+        {
+            const auto s = k < 12 ? vc::harmony::Scale::major (k) : vc::harmony::Scale::naturalMinor (k - 12);
+            double score = 0.3 * pc[(size_t) (k % 12)] + 0.15 * pc[(size_t) ((k + 7) % 12)];
+            for (int c = 0; c < 12; ++c) if (s.contains (c)) score += pc[(size_t) c];
+            if (score > best) { best = score; key = s; }
+        }
+        vc::LiveEngine engine;
+        engine.prepare (tr.sr, tr.reg);
+        engine.setScale (key);
+        engine.setGate (0.00316f);
+        const int degrees[4] = { 4, 2, -3, -7 };
+        const float pans[4] = { -0.5f, 0.5f, -0.2f, 0.2f };
+        for (int v = 0; v < 4; ++v) engine.setVoice (v, { vc::VoiceMode::Diatonic, 0, degrees[v] });
+        std::vector<float> h[4];
+        float* outs[4];
+        for (int v = 0; v < 4; ++v) { h[v].assign (tr.x.size(), 0.0f); outs[v] = h[v].data(); }
+        engine.process (tr.x.data(), outs, (int) tr.x.size());
+        std::vector<float> mix (2 * len);
+        for (size_t i = 0; i < len; ++i)
+        {
+            mix[2 * i] = mix[2 * i + 1] = tr.x[from + i];
+            for (int v = 0; v < 4; ++v)
+            {
+                const float angle = (pans[v] * 0.5f + 0.5f) * 1.5707963f;
+                mix[2 * i] += 0.5f * h[v][from + i] * std::cos (angle);
+                mix[2 * i + 1] += 0.5f * h[v][from + i] * std::sin (angle);
+            }
+        }
+        save ("armonia", mix, 2);
+        std::printf ("%s: %s, F0 mediana %.0f Hz, registro %s, tonalidad %d (0 = Do) con %s, %.1f s\n", base.c_str(), tr.name.c_str(), tr.medianF0,
+                     vc::registerName (tr.reg), key.tonic, key == vc::harmony::Scale::major (key.tonic) ? "mayor" : "menor", (double) len / tr.sr);
+    }
 }
 
 //==============================================================================
@@ -943,6 +1062,16 @@ int main (int argc, char** argv)
     if (argc > 4 && std::string (argv[4]) == "diag")
     {
         diagnose (tracks);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "escucha")
+    {
+        runListen (tracks, label, audioDir);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "notas")
+    {
+        runNotes (tracks);
         return 0;
     }
     if (argc > 4 && std::string (argv[4]) == "lab")
