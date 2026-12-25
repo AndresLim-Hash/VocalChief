@@ -161,7 +161,7 @@ Con voz sintética hay un WAV por tipo de voz con este orden: original, +2, +4, 
 
 ## Pendiente para cerrar las PoC-1/2/3
 - [x] **Voz real:** Vocadito y Dagstuhl ChoirSet (ver arriba).
-- [ ] Escucha de los WAV (las medidas recomiendan Nearest).
+- [x] **Escucha de LIVE** (usuario, 25-12-2026): **«Regular» en las 6 voces** (solista y coro; grave, media y aguda). Valoración global de cada archivo, sin separar intervalos ni anotar qué molesta (KI-018). No se comparó Nearest con Causal; se mantiene Nearest por las medidas.
 - [ ] Ajuste de la cola de latencia de notas (KI-006): Etapa 5.
 - [ ] Medida en el hardware de referencia (i5-11 / Ryzen 5600 / M1).
 - [ ] RTSan cuando esté instalado Clang (D-042).

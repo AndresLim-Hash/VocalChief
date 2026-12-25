@@ -14,6 +14,9 @@
 - Modelo de acordes (CRNN) entrenado por orden del usuario: 72,4 % en GuitarSet con progresiones no vistas (plantillas 66,0 %, RNF-11 75 %), 82,4 % con guitarristas no vistos y 58,7 % en coro (plantillas 61,4 %). D-069 propuesta.
 - CLONE neuronal entrenado y descartado tras la escucha (D-070); INDEPENDENT entrenado y aprobado sobre el HQ (D-071).
 - PoC-8 (`experimental/poc-8`): acordes e INDEPENDENT en C++ con ONNX Runtime 1.32 en CPU; mismo resultado que en Python, 0 bloques de audio perdidos. `docs/poc/POC8_RUNTIME.md` y D-072 (propuesta).
+- PoC-9 completa en Ableton Live 12 (A1–A11): MIDI, sidechain, H1–H4, latencia, bypass, exportación y guardado.
+- Escuchas del usuario: los 8 estilos «Bien», LIVE «Regular», y PSOLA preferido al HQ a −12 (D-074, propuesta). KI-017 a KI-019.
+- Informe en `docs/stage_reports/ETAPA_4_INFORME.md`.
 - Confirmadas por el usuario: D-051 (RNF-01 ≤ 10 ms en todos los registros; RNF-02 por registro desde la llegada a la nota) y D-054 (puerta de entrada configurable, nuevo RF-AN-08).
 
 ## [Etapa 3] 21-12-2026 — Arquitectura (validada)

@@ -26,7 +26,7 @@ Instalación: copia `build\VocalChief_artefacts\Release\VST3\VocalChief.vst3` en
 | # | Prueba | Cómo | Esperado | Resultado |
 |---|---|---|---|---|
 | A1 | Carga | Pon VocalChief en una pista de audio con voz | Se abre la ventana de diagnóstico y el formato aparece como VST3 | ✅ Carga como VST3 a 48 kHz y bloque de 256; la lead llega en estéreo |
-| A2 | MIDI hacia el efecto | Crea una pista MIDI, "MIDI To" → la pista de audio → VocalChief. Toca un acorde | "Notas recibidas" sube; suenan tonos en H1–H4 | ✅ Pista MIDI → VocalChief: 32 notas recibidas. suenan las cuatro voces |
+| A2 | MIDI hacia el efecto | Crea una pista MIDI, "MIDI To" → la pista de audio → VocalChief. Toca un acorde | "Notas recibidas" sube; suenan tonos en H1–H4 | ✅ Pista MIDI → VocalChief: 32 notas recibidas. Suenan las cuatro voces |
 | A3 | Canales 1–4 | Cuatro clips MIDI en los canales 1–4 (o un clip MPE) | Cada canal enciende su Hn | ✅ El mismo acorde enviado al canal 1, 2, 3 y 4 enciende solo H1, H2, H3 y H4 |
 | A4 | Un canal por altura | Prueba → MIDI directo = "Un canal por altura". Toca un acorde de 4 notas | H1 = la nota más aguda … H4 = la más grave | ✅ Do–Mi–Sol–Si: H1 = Si4, H2 = Sol4, H3 = Mi4, H4 = Do4 |
 | A5 | Sidechain | ¿Aparece un selector de sidechain en el dispositivo? Si aparece, envía otra pista | "Sidechain" muestra canales y nivel | ✅ Aparece el selector. Con otra pista: 2 canales y señal a −25 dBFS |

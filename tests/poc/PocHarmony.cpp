@@ -441,6 +441,26 @@ double percentile (std::vector<double> v, double q)
 int main (int argc, char** argv)
 {
     const std::string audioDir = argc > 1 ? argv[1] : "";
+    if (audioDir == "tiempo")
+    {
+        // Solo RNF-07 en STUDIO, 5 pasadas: separa el coste del código de la carga del PC (mínimo y máximo por estilo).
+        double worstMin = 0.0;
+        for (int si = 0; si < (int) StyleId::Count; ++si)
+        {
+            std::vector<double> t;
+            for (int pass = 0; pass < 5; ++pass)
+            {
+                Song big = makeSong (kProgs[14], 2, 2, 200, 777);
+                const auto t0 = std::chrono::steady_clock::now();
+                runArranger (big, (StyleId) si, 4, {});
+                t.push_back (ms (std::chrono::steady_clock::now() - t0));
+            }
+            const auto [lo, hi] = std::minmax_element (t.begin(), t.end());
+            worstMin = std::max (worstMin, *lo);
+            std::printf ("%s: %.0f-%.0f ms\n", std::string (makeStyle ((StyleId) si).name).c_str(), *lo, *hi);
+        }
+        return worstMin <= 1000.0 ? 0 : 1;
+    }
     if (audioDir == "leaps")
     {
         // Diagnóstico: en cada salto > 5ª del arreglo base, ¿cuánto se movió la lead y quedaba algún candidato sin salto?

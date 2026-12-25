@@ -104,3 +104,20 @@ Cada fragmento dura 10 s, separado por 0,6 s de silencio. Conviene fijarse en:
 - PSOLA a +12: aspereza o subharmónico;
 - Signalsmith a −7 y −12: timbre y "fase";
 - ataques: Signalsmith los suaviza a escala de 20 ms.
+
+### Resultado de la escucha (usuario, 25-12-2026)
+STUDIO, PSOLA frente a HQ. Un solo oyente, sin ocultar el método y un fragmento por voz:
+
+| Voz | +7 | +12 | −7 | −12 |
+|---|---|---|---|---|
+| Solista grave | Igual | Igual | Igual | **PSOLA** |
+| Solista media | Igual | Igual | Igual | Igual |
+| Solista aguda | Igual | **HQ** | **HQ** | **PSOLA** |
+| Coro grave | Igual | Igual | Igual | **PSOLA** |
+| Coro media | **PSOLA** | Igual | **PSOLA** | **PSOLA** |
+| Coro aguda | **HQ** | **HQ** | **HQ** | **HQ** |
+
+- Total: HQ 6, PSOLA 6, Igual 12.
+- **A −12 gana PSOLA** (4 de 6; HQ 1, Igual 1). Coincide con la medida de timbre (KI-012).
+- En el resto de saltos: HQ 5, PSOLA 2, Igual 11. El HQ destaca en las voces agudas.
+- Consecuencia: D-074 (propuesta) matiza D-073 solo para la octava abajo.
