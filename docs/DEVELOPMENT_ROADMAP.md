@@ -9,7 +9,7 @@ Versión 0.1 (Etapa 3), 21-12-2026.
 | 1 Investigación | ✅ validada |
 | 2 Especificación | ✅ validada |
 | 3 Arquitectura | ✅ validada |
-| 4 PoC | 🔶 en curso: PoC-9: MIDI, sidechain y salidas H1–H4 funcionan en Ableton Live 12 (faltan latencia, exportar y guardar); PoC-1/2/3 validadas con voz real (falta escucha); PoC-6 supera su criterio y los 8 estilos están validados de oído; PoC-4: latencia fijada (80 ms) y HQ elegido como único motor de STUDIO (D-073); PoC-5: RNF-11 cumplido en sintético, no con audio real (GuitarSet 66 %, coro 61 %); CRNN entrenado: GuitarSet 72,4 %, aún bajo el 75 %; PoC-7: CLONE neuronal descartado, INDEPENDENT aprobado sobre el HQ; PoC-8 supera su criterio |
+| 4 PoC | 🔶 en curso: PoC-9: MIDI, sidechain y salidas H1–H4 latencia, exportación y guardado funcionan en Ableton Live 12; PoC-1/2/3 validadas con voz real (falta escucha); PoC-6 supera su criterio y los 8 estilos están validados de oído; PoC-4: latencia fijada (80 ms) y HQ elegido como único motor de STUDIO (D-073); PoC-5: RNF-11 cumplido en sintético, no con audio real (GuitarSet 66 %, coro 61 %); CRNN entrenado: GuitarSet 72,4 %, aún bajo el 75 %; PoC-7: CLONE neuronal descartado, INDEPENDENT aprobado sobre el HQ; PoC-8 supera su criterio |
 | 5–13 | pendientes |
 
 ## Etapa 4: pruebas de concepto (orden propuesto)
