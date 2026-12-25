@@ -724,6 +724,70 @@ void runHq (const std::vector<Track>& tracks, const std::string& label, const st
 }
 
 //==============================================================================
+/** Etapa 5: variantes de grano de PSOLA LIVE sobre los primeros 20 s de cada pista. */
+struct LabConfig { const char* name; float align, narrow; };
+
+void runLabConfig (const LabConfig& c, const Track& tr, const float semis[4], std::vector<float> (&out)[4], int& delay)
+{
+    vc::PsolaShifter ps;
+    ps.prepare (tr.sr, tr.reg, vc::PsolaShifter::MarkChoice::Nearest);
+    ps.setGrainOptions (c.align, c.narrow);
+    for (int v = 0; v < 4; ++v)
+        ps.setVoice (v, true, semis[v]);
+    delay = ps.latencySamples();
+    for (auto& o : out)
+        o.assign (tr.x.size(), 0.0f);
+    for (size_t pos = 0; pos < tr.x.size(); pos += 128)
+    {
+        const int n = (int) std::min<size_t> (128, tr.x.size() - pos);
+        float* outs[4] = { out[0].data() + pos, out[1].data() + pos, out[2].data() + pos, out[3].data() + pos };
+        ps.process (tr.x.data() + pos, outs, n);
+    }
+}
+
+void runLab (std::vector<Track> tracks)
+{
+    static const LabConfig cfg[] = { { "PoC-3", 0.0f, 0.0f }, { "Etapa 5", 0.1f, 0.6f } };
+    // Como mucho 14 pistas repartidas por tesitura y 10 s de cada una: ~1 min.
+    std::sort (tracks.begin(), tracks.end(), [] (auto& a, auto& b) { return a.medianF0 < b.medianF0; });
+    std::vector<Track> pick;
+    const size_t want = std::min<size_t> (14, tracks.size());
+    for (size_t i = 0; i < want; ++i)
+        pick.push_back (tracks[i * tracks.size() / want]);
+    for (auto& tr : pick)
+        tr.x.resize (std::min (tr.x.size(), (size_t) (10.0 * tr.sr)));
+    const float sets[2][4] = { { 4.0f, 7.0f, 12.0f, 3.0f }, { -3.0f, -5.0f, -7.0f, -12.0f } };
+    const int order[8] = { 7, 6, 5, 4, 3, 0, 1, 2 };
+    const int nCfg = (int) std::size (cfg);
+    std::vector<std::array<ShiftAcc, 8>> acc ((size_t) nCfg);
+    std::vector<std::thread> pool;
+    for (int c = 0; c < nCfg; ++c)
+        for (int k = 0; k < 2; ++k)
+            pool.emplace_back ([&, c, k] {
+                for (const auto& tr : pick)
+                {
+                    std::vector<float> out[4];
+                    int delay = 0;
+                    runLabConfig (cfg[c], tr, sets[k], out, delay);
+                    for (int v = 0; v < 4; ++v)
+                        evalShift (tr, out[v], sets[k][v], delay, acc[(size_t) c][(size_t) (k * 4 + v)]);
+                }
+            });
+    for (auto& t : pool)
+        t.join();
+    std::printf ("| Variante | Intervalo | Error mediano | > 50 c | 8ª abajo | Nivel | LSD LPC | Claridad |\n|---|---|---|---|---|---|---|---|\n");
+    for (int c = 0; c < nCfg; ++c)
+        for (int s : order)
+        {
+            const auto& a = acc[(size_t) c][(size_t) s];
+            const double n = (double) std::max<size_t> (1, a.errs.size());
+            std::printf ("| %s | %+g | %.1f c | %.1f %% | %.1f %% | %+.1f dB | %.2f dB | %.3f |\n", cfg[c].name, sets[s / 4][s % 4], percentile (a.errs, 0.5),
+                         100.0 * (double) a.gross / n, 100.0 * (double) a.octDown / n, 10.0 * std::log10 ((a.eout + 1e-20) / (a.ein + 1e-20)),
+                         a.segs ? a.lpcP / a.segs : 0.0, a.clar / (double) std::max (1LL, a.clarN));
+        }
+}
+
+//==============================================================================
 // Diagnóstico: dirección y causa de los errores de octava, naturaleza de las falsas alarmas y suelo del medidor de PSOLA.
 void diagnose (const std::vector<Track>& tracks)
 {
@@ -879,6 +943,11 @@ int main (int argc, char** argv)
     if (argc > 4 && std::string (argv[4]) == "diag")
     {
         diagnose (tracks);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "lab")
+    {
+        runLab (tracks);
         return 0;
     }
     if (argc > 4 && std::string (argv[4]) == "hq")

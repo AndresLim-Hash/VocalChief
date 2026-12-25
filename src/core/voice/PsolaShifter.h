@@ -10,6 +10,7 @@
 
 #include "../analysis/PitchTracker.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -20,6 +21,7 @@ class PsolaShifter
 {
 public:
     static constexpr int maxVoices = 4;
+    static constexpr int markCapacity = 2048;
 
     enum class MarkChoice
     {
@@ -40,7 +42,8 @@ public:
             size <<= 1;
         ring.assign ((size_t) size, 0.0f);
         mask = size - 1;
-        marks.assign ((size_t) markCapacity, {});
+        for (auto& s : streams)
+            s.marks.assign ((size_t) markCapacity, {});
         reset();
     }
 
@@ -49,8 +52,13 @@ public:
         std::fill (ring.begin(), ring.end(), 0.0f);
         tracker.reset();
         now = -1;
-        markHead = 0;
-        nextMark = 0.0;
+        phaseValid = false;
+        for (auto& s : streams)
+        {
+            s.head = 0;
+            s.next = s.last = 0.0;
+            s.lastVoiced = false;
+        }
         for (auto& v : voices)
         {
             v.ts = (double) -delay;
@@ -60,6 +68,15 @@ public:
     }
 
     int latencySamples() const noexcept { return delay; }
+
+    /** Solo para las voces que suben (Etapa 5, medido con voz real). `align`: corrección de fase de las marcas hacia el
+        centro de energía de cada periodo (0 = sin alinear, como en la PoC-3). `narrow`: exponente con el que se estrechan
+        los granos (0 = siempre 2 periodos). Las voces que bajan usan marcas sin alinear: ahí afinan mejor. */
+    void setGrainOptions (float align, float narrow) noexcept
+    {
+        alignRate = align;
+        narrowing = narrow;
+    }
     const PitchTracker& pitch() const noexcept { return tracker; }
 
     void setVoice (int v, bool active, float semitones, float unvoicedGain = 0.25f) noexcept
@@ -67,6 +84,12 @@ public:
         auto& vo = voices[(size_t) v];
         vo.active = active;
         vo.ratio = std::pow (2.0f, semitones / 12.0f);
+        const int stream = semitones > 0.0f && alignRate > 0.0f ? 1 : 0;
+        if (stream != vo.stream)
+        {
+            vo.stream = stream;
+            vo.cursor = std::max (0LL, streams[(size_t) stream].head - 64);
+        }
         vo.unvoicedGain = unvoicedGain;
         // Ganancia de los granos sonoros. Granos de 2L cada H = L/r: suma coherente de Hann = r (unísono exacto);
         // con contenido desalineado (cualquier otro intervalo) la suma es casi incoherente, potencia = 0,75·r.
@@ -75,6 +98,9 @@ public:
         const float incoherent = 1.0f / std::sqrt (0.75f * vo.ratio);
         const float blend = std::min (1.0f, std::abs (semitones));
         vo.voicedGain = std::pow (coherent, 1.0f - blend) * std::pow (incoherent, blend);
+        // Los granos estrechos pierden nivel al subir: +0,5 dB a +7 y +1,5 dB a +12 (medido).
+        if (stream == 1)
+            vo.voicedGain *= std::pow (10.0f, 0.075f * std::min (1.0f, semitones * semitones / 144.0f));
     }
 
     /** out[v] puede ser nullptr para no escribir esa voz. */
@@ -88,7 +114,9 @@ public:
             {
                 ++now;
                 ring[(size_t) (now & mask)] = in[i + k];
-                generateMarks();
+                generateMarks (streams[0], false);
+                if (alignRate > 0.0f)
+                    generateMarks (streams[1], true);
                 const double o = (double) (now - delay);
                 for (int v = 0; v < maxVoices; ++v)
                 {
@@ -97,7 +125,8 @@ public:
                         out[v][i + k] = y;
                 }
             }
-            tracker.push (in + i, chunk);
+            if (tracker.push (in + i, chunk) && alignRate > 0.0f)
+                updatePhase();
             i += chunk;
         }
     }
@@ -106,8 +135,18 @@ private:
     struct Mark
     {
         double pos = 0.0;
-        float period = 240.0f;
+        float period = 240.0f; // semianchura del grano
+        float step = 240.0f;   // avance: distancia real entre marcas (con las marcas alineadas sigue a la voz sin retraso)
         bool voiced = false;
+    };
+
+    struct Stream
+    {
+        std::vector<Mark> marks;
+        long long head = 0;
+        double next = 0.0, last = 0.0;
+        bool lastVoiced = false;
+        const Mark& at (long long i) const noexcept { return marks[(size_t) (i & (markCapacity - 1))]; }
     };
 
     struct Grain
@@ -124,24 +163,69 @@ private:
         float ratio = 1.0f, unvoicedGain = 0.25f, voicedGain = 1.0f;
         double ts = 0.0;
         long long cursor = 0;
+        int stream = 0;
         std::array<Grain, maxGrains> grains {};
         int numGrains = 0;
     };
 
-    static constexpr int markCapacity = 2048;
-    const Mark& markAt (long long i) const noexcept { return marks[(size_t) (i & (markCapacity - 1))]; }
-
-    void generateMarks() noexcept
+    void generateMarks (Stream& st, bool aligned) noexcept
     {
         const double horizon = (double) (now + tauMax);
-        while (nextMark <= horizon)
+        while (st.next <= horizon)
         {
             const auto& f = tracker.frame();
-            const float p = f.voiced ? f.period : unvoicedSpacing;
-            marks[(size_t) (markHead & (markCapacity - 1))] = { nextMark, p, f.voiced };
-            ++markHead;
-            nextMark += p;
+            float p = f.voiced ? f.period : unvoicedSpacing;
+            if (aligned && f.voiced && phaseValid)
+            {
+                // Distancia de la marca al centro de energía más cercano. Al empezar la voz se corrige de golpe; después,
+                // poco a poco, para que el timbre no se mueva.
+                float d = (float) std::fmod (phaseAnchor - st.next, (double) p);
+                if (d > 0.5f * p)
+                    d -= p;
+                else if (d < -0.5f * p)
+                    d += p;
+                st.next += st.lastVoiced ? std::clamp (alignRate * d, -0.1f * p, 0.1f * p) : d;
+            }
+            const float step = f.voiced && st.lastVoiced && aligned ? (float) (st.next - st.last) : p;
+            st.last = st.next;
+            st.lastVoiced = f.voiced;
+            st.marks[(size_t) (st.head & (markCapacity - 1))] = { st.next, p, step, f.voiced };
+            ++st.head;
+            st.next += p;
         }
+    }
+
+    /** Centro de energía del periodo: fase del primer armónico de x² en los 3 últimos periodos. Es suave y no depende de
+        encontrar un pico concreto. Si la energía es casi plana (voz muy aguda), no hay fase fiable y no se corrige. */
+    void updatePhase() noexcept
+    {
+        const auto& f = tracker.frame();
+        phaseValid = false;
+        if (! f.voiced || f.period < 8.0f)
+            return;
+        const int n = (int) (3.0f * f.period);
+        const double w = 6.283185307179586 / f.period, h = 6.283185307179586 / n;
+        // Osciladores por recurrencia: n puede pasar de 2000 muestras.
+        double c = 1.0, s = 0.0, hc = 1.0, hs = 0.0;
+        const double cw = std::cos (w), sw = std::sin (w), ch = std::cos (h), sh = std::sin (h);
+        double re = 0.0, im = 0.0, sum = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double x = ring[(size_t) ((now - i) & mask)];
+            const double e = x * x * (0.5 - 0.5 * hc);
+            sum += e;
+            re += e * c;
+            im += e * s; // exp(+i·w·i): i crece hacia el pasado
+            const double c2 = c * cw - s * sw, h2 = hc * ch - hs * sh;
+            s = s * cw + c * sw;
+            c = c2;
+            hs = hs * ch + hc * sh;
+            hc = h2;
+        }
+        if (sum <= 0.0 || re * re + im * im < 0.01 * sum * sum)
+            return;
+        phaseAnchor = (double) now - std::atan2 (im, re) / w;
+        phaseValid = true;
     }
 
     float read (double idx) const noexcept
@@ -166,19 +250,20 @@ private:
             return 0.0f;
         }
 
+        const Stream& st = streams[(size_t) v.stream];
         for (;;)
         {
             const double limit = v.ts + look;
-            if (v.cursor < markHead - markCapacity + 8)
-                v.cursor = markHead - markCapacity + 8;
+            if (v.cursor < st.head - markCapacity + 8)
+                v.cursor = st.head - markCapacity + 8;
             if (v.cursor < 0)
                 v.cursor = 0;
-            while (v.cursor + 1 < markHead && markAt (v.cursor + 1).pos <= limit)
+            while (v.cursor + 1 < st.head && st.at (v.cursor + 1).pos <= limit)
                 ++v.cursor;
-            const Mark* m = &markAt (v.cursor);
+            const Mark* m = &st.at (v.cursor);
             if (m->pos > v.ts && v.cursor > 0)
             {
-                const Mark& prev = markAt (v.cursor - 1);
+                const Mark& prev = st.at (v.cursor - 1);
                 if (v.ts - prev.pos < m->pos - v.ts)
                     m = &prev;
             }
@@ -189,9 +274,10 @@ private:
             {
                 const float r = m->voiced ? v.ratio : 1.0f;
                 const float g = m->voiced ? v.voicedGain : v.unvoicedGain;
+                const float width = m->voiced && v.ratio > 1.0f && narrowing > 0.0f ? L * std::pow (v.ratio, -narrowing) : L;
                 if (v.numGrains < maxGrains)
-                    v.grains[(size_t) v.numGrains++] = { v.ts, m->pos, L, g };
-                v.ts += L / r;
+                    v.grains[(size_t) v.numGrains++] = { v.ts, m->pos, width, g };
+                v.ts += m->step / r;
             }
             else
                 v.ts += L; // aún no hay marca válida (arranque)
@@ -222,9 +308,11 @@ private:
     int tauMax = 0, look = 0, delay = 4, mask = 0;
     float unvoicedSpacing = 240.0f;
     std::vector<float> ring;
-    std::vector<Mark> marks;
-    long long now = -1, markHead = 0;
-    double nextMark = 0.0;
+    std::array<Stream, 2> streams; // 0: por predicción; 1: alineadas con los pulsos
+    long long now = -1;
+    double phaseAnchor = 0.0;
+    bool phaseValid = false;
+    float alignRate = 0.1f, narrowing = 0.6f;
     std::array<Voice, maxVoices> voices {};
 };
 }
