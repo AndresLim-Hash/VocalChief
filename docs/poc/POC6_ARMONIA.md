@@ -118,6 +118,6 @@ En `poc_audio/` (no versionado), un MIDI y un WAV por estilo:
 | `PoC6_Electronico` | vi-IV-I-V en C | Alto |
 
 ## Pendiente
-- [ ] Escucha de los 8 estilos y de las alternativas (KI-009).
+- [x] Escucha de los 8 estilos (KI-009): el usuario los valora todos «Bien» (25-12-2026). Cada estilo sonaba en una canción distinta, con síntesis simple.
 - [ ] "Regenerar", historial y favoritos (RF-ALT-05), y "aplicar a repeticiones" (RF-ALT-04): son sobre el mismo mecanismo de fijaciones; se harán en la Etapa 8.
 - [ ] Integración con PoC-1/2/3 (nota decidida → armonía → PSOLA): Etapa 7.
