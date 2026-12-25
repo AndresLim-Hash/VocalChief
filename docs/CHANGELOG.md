@@ -12,6 +12,8 @@
 - D-065: proyecto de uso privado, se admiten recursos GPL y NC. Script `tools/train_chords.py` preparado, sin entrenar. Corregido el número de combinaciones del barrido de la PoC-5 (36, no 72).
 - Entrenamientos de acordes, CLONE e INDEPENDENT preparados y comprobados sin entrenar (`entrenar.bat`, `docs/ENTRENAMIENTOS.md`). Datos de voz: 112,5 h y 60 cantantes. D-067 y D-068.
 - Modelo de acordes (CRNN) entrenado por orden del usuario: 72,4 % en GuitarSet con progresiones no vistas (plantillas 66,0 %, RNF-11 75 %), 82,4 % con guitarristas no vistos y 58,7 % en coro (plantillas 61,4 %). D-069 propuesta.
+- CLONE neuronal entrenado y descartado tras la escucha (D-070); INDEPENDENT entrenado y aprobado sobre el HQ (D-071).
+- PoC-8 (`experimental/poc-8`): acordes e INDEPENDENT en C++ con ONNX Runtime 1.32 en CPU; mismo resultado que en Python, 0 bloques de audio perdidos. `docs/poc/POC8_RUNTIME.md` y D-072 (propuesta).
 - Confirmadas por el usuario: D-051 (RNF-01 ≤ 10 ms en todos los registros; RNF-02 por registro desde la llegada a la nota) y D-054 (puerta de entrada configurable, nuevo RF-AN-08).
 
 ## [Etapa 3] 21-12-2026 — Arquitectura (validada)

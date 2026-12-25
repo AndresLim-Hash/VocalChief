@@ -129,3 +129,15 @@ target_compile_options(VcF0Export PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /
 add_executable(VcHqRender tests/poc/HqRender.cpp)
 target_link_libraries(VcHqRender PRIVATE vc_core)
 target_compile_options(VcHqRender PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
+
+# PoC-8: modelos con ONNX Runtime en CPU. Solo si está la descarga oficial (fuera de git); el plugin no lo enlaza (D-040).
+set(VC_ORT "${CMAKE_SOURCE_DIR}/data/onnxruntime/onnxruntime-win-x64-1.32.0")
+if(WIN32 AND EXISTS "${VC_ORT}/lib/onnxruntime.lib")
+    add_executable(VcPocRuntime tests/poc/PocRuntime.cpp)
+    target_include_directories(VcPocRuntime SYSTEM PRIVATE "${VC_ORT}/include")
+    target_link_libraries(VcPocRuntime PRIVATE vc_core "${VC_ORT}/lib/onnxruntime.lib" winmm psapi)
+    target_compile_options(VcPocRuntime PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
+    # Windows trae su propia onnxruntime.dll, más antigua: la nuestra tiene que ir junto al ejecutable.
+    add_custom_command(TARGET VcPocRuntime POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${VC_ORT}/lib/onnxruntime.dll" "$<TARGET_FILE_DIR:VcPocRuntime>")
+endif()

@@ -33,7 +33,7 @@ Los tiempos salen de medir unos pocos pasos sin actualizar los pesos. CLONE guar
 - **Acordes:** WCSR majmin frente al 66 % de las plantillas y al 75 % de RNF-11.
 - **CLONE:** escucha de `data/models/clone/escucha` (de −12 a +12 semitonos) frente al HQ de la PoC-4.
 - **INDEPENDENT:** escucha de `data/models/independent/escucha`. Si el timbre suena promediado, el siguiente paso sería un modelo generativo (flow matching) en lugar de la pérdida L1.
-- Todos: coste en CPU con ONNX Runtime en C++ (PoC-8), que aún no se ha medido.
+- Todos: coste en CPU con ONNX Runtime en C++, medido en `poc/POC8_RUNTIME.md`.
 
 ## CLONE a mitad de entrenamiento (paso 98 000, 23-12-2026)
 
