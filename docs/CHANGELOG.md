@@ -1,6 +1,25 @@
 # Changelog
 
-## [Etapa 3] 21-12-2026 — Arquitectura (pendiente de validación)
+## [Etapa 4] 25-12-2026: pruebas de concepto (validada)
+- PoC-9 (`experimental/poc-9`): plugin esqueleto con buses, MIDI, sidechain, H1–H4 y latencia; VcHostTests 42/42. Protocolo de Ableton en `docs/poc/POC9_HOST.md`.
+- PoC-1/2/3 (`experimental/poc-1-3`): detector F0 votado, notas con umbral adaptado al vibrato y PSOLA de latencia mínima para 4 voces. Medidos con voz sintética en `docs/poc/POC1_3_VOZ.md`.
+- Nuevo `KNOWN_ISSUES.md` (KI-001 a KI-005) y decisiones propuestas D-048 a D-052 (D-051, cambio de requisitos, confirmada después).
+- Validación con voz real (Vocadito, Dagstuhl ChoirSet): umbral MPM 0,97, RNF-10 cumplido; KI-006 y KI-007.
+- PoC-6 (`experimental/poc-6`): motor armónico en el núcleo (acordes, 8 estilos, Viterbi con haz, alternativas A–D fijables, LIVE greedy, modos por voz). Criterios 2 y 3 y RNF-07 cumplidos; `docs/poc/POC6_ARMONIA.md`. Decisiones propuestas D-055 a D-058; KI-008 a KI-010.
+- PoC-4 (`experimental/poc-4`): `HqShifter` sobre Signalsmith Stretch 1.4.0 (MIT, en `external/`, inventario en `THIRD_PARTY.md`) con formantes guiados por F0 e igualación de nivel; bloque de 80 ms (latencia medida = declarada). Frente a PSOLA con voz real: mejor en saltos ascendentes grandes y peor hacia abajo. Propuesta de shifter híbrido. `docs/poc/POC4_STUDIO.md`; D-059 y D-060; KI-011 y KI-012.
+- PoC-5 (`experimental/poc-5`): `ChordRecognizer` (croma propio, plantillas y HMM causal, seguimiento de la deriva de afinación) y `KeyEstimator` (Temperley). RNF-11 cumplido en sintético (92,3 % sidechain, 89,1 % mezcla) pero no con audio real: GuitarSet 66 % (rock y cantautor 80 %), coro a capela 61 %. GuitarSet v1.1.0 (CC BY 4.0) descargado (D-063). `docs/poc/POC5_ACORDES.md`; D-061 a D-063; KI-013 a KI-015. Conversor `tools/guitarset_to_csv.py`. El corpus de la PoC-6 pasa a `tests/poc/HarmonyCorpus.h`.
+- Preparación del modelo de acordes (PoC-7/8): entorno `.venv-ml` (Python 3.15, PyTorch 2.16 + CUDA 13.2, numpy, onnx; instalado con aprobación del usuario) y modo `export` de VcPocChords (espectro por semitono + etiqueta por trama, en `data/features`). Entrenamiento pendiente de la orden del usuario.
+- D-065: proyecto de uso privado, se admiten recursos GPL y NC. Script `tools/train_chords.py` preparado, sin entrenar. Corregido el número de combinaciones del barrido de la PoC-5 (36, no 72).
+- Entrenamientos de acordes, CLONE e INDEPENDENT preparados y comprobados sin entrenar (`entrenar.bat`, `docs/ENTRENAMIENTOS.md`). Datos de voz: 112,5 h y 60 cantantes. D-067 y D-068.
+- Modelo de acordes (CRNN) entrenado por orden del usuario: 72,4 % en GuitarSet con progresiones no vistas (plantillas 66,0 %, RNF-11 75 %), 82,4 % con guitarristas no vistos y 58,7 % en coro (plantillas 61,4 %). D-069 propuesta.
+- CLONE neuronal entrenado y descartado tras la escucha (D-070); INDEPENDENT entrenado y aprobado sobre el HQ (D-071).
+- PoC-8 (`experimental/poc-8`): acordes e INDEPENDENT en C++ con ONNX Runtime 1.32 en CPU; mismo resultado que en Python, 0 bloques de audio perdidos. `docs/poc/POC8_RUNTIME.md` y D-072 (propuesta).
+- PoC-9 completa en Ableton Live 12 (A1–A11): MIDI, sidechain, H1–H4, latencia, bypass, exportación y guardado.
+- Escuchas del usuario: los 8 estilos «Bien», LIVE «Regular», y PSOLA preferido al HQ a −12 (D-074, propuesta). KI-017 a KI-019.
+- Informe en `docs/stage_reports/ETAPA_4_INFORME.md`.
+- Confirmadas por el usuario: D-051 (RNF-01 ≤ 10 ms en todos los registros; RNF-02 por registro desde la llegada a la nota) y D-054 (puerta de entrada configurable, nuevo RF-AN-08).
+
+## [Etapa 3] 21-12-2026 — Arquitectura (validada)
 - Nuevos `TECHNICAL_ARCHITECTURE.md`, `AUDIO_ROUTING_SPEC.md`, `SHARED_DESIGN_SYSTEM.md` y `DEVELOPMENT_ROADMAP.md`.
 - Decisiones de arquitectura D-031 a D-046 (D-042, Clang/RTSan, pendiente del usuario).
 - Estudio de ReAnima y apeSCape (solo lectura) y verificación de licencias.

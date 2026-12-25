@@ -108,7 +108,7 @@ lead (mono/estéreo→mono)
 ### STUDIO (tiempo real HQ)
 - Se reporta una latencia fija `L_studio` (look-ahead de decisión + latencia del shifter HQ), que se fijará tras las PoC.
 - La decisión de nota usa la nota siguiente, y el arreglo viene del snapshot Viterbi.
-- El shifter de cada voz es `HqShifter` (Signalsmith Stretch con formantes; WORLD como alternativa candidata).
+- El shifter de cada voz es siempre `HqShifter` (Signalsmith Stretch con formantes, 80 ms; D-059 y D-073). PSOLA solo se usa en LIVE. WORLD queda como alternativa sin evaluar.
 
 ### STUDIO, render HQ (offline)
 - Se activa si el usuario marca "Render HQ" o si el host avisa de forma fiable de que está renderizando offline.
@@ -163,23 +163,26 @@ Arrangement (inmutable, del compositor)
 | VST3 / ASIO | Incluidos en JUCE / SDK de Steinberg | MIT (VST3 ≥ 3.8); ASIO propietario gratuito o GPLv3 | ⚠️ Comprobar qué versión del SDK VST3 trae JUCE 9.0.4. ASIO solo afecta a la Standalone; aceptar su licencia propietaria |
 | Shifter LIVE | **PSOLA propio** | propia | — |
 | F0 LIVE | **MPM/NSDF + YIN + votos, propios** | propia | — |
-| Shifter STUDIO | **Signalsmith Stretch** | MIT | ✅ ([repo](https://github.com/Signalsmith-Audio/signalsmith-stretch)); latencia = `inputLatency()+outputLatency()`, a medir |
+| Shifter STUDIO | **Signalsmith Stretch 1.4.0** (+ Linear 0.6.4) en `external/`, único shifter de STUDIO (D-073) | MIT | ✅ LICENSE leído al importarlo (`THIRD_PARTY.md`); latencia medida en la PoC-4: 80 ms con bloque de 80 ms (D-059) |
 | Vocoder STUDIO (candidato) | **WORLD** | BSD modificada | ✅ según el sitio oficial ([descarga](https://www.isc.meiji.ac.jp/~mmorise/world/english/download.html)); revisar LICENSE.txt al importarlo |
-| Acordes / tonalidad | **Front-end propio** + CRNN pequeño propio (ONNX) si la PoC-5 lo justifica | propia | — |
+| Acordes / tonalidad | **Front-end, plantillas y HMM causal propios** (D-061) + perfiles de Temperley (D-062); CRNN aplazado (PoC-5) | propia | — |
 | Motor armónico | **Propio** | propia | — |
 | ML runtime | **anira + ONNX Runtime** | Apache-2.0 / MIT | ✅ anira ([docs](https://anira-project.github.io/anira)); ⚠️ ONNX Runtime: confirmar en el repo al importarlo |
 | Red pequeña en tiempo real | RTNeural (solo si hace falta) | BSD-3 | Etapa 1 (fuente secundaria) |
 | F0 neuronal STUDIO | SwiftF0 (ONNX) | Código MIT; **datos parcialmente no comerciales** | ⚠️ Válido para uso interno; si se comercializara, reentrenarlo (R9) |
 | FIFO / snapshot | **Propios** (`rt/`), sin dependencia | propia | — |
-| Excluidos del binario (D-027) | Rubber Band, aubio, Essentia, NNLS/Chordino, vocoders openvpi | GPL/AGPL/NC | Solo como referencia de laboratorio |
+| Disponibles para uso privado (D-065; antes excluidos por D-027) | Rubber Band, aubio, Essentia, NNLS/Chordino, vocoders openvpi | GPL/AGPL/NC | Utilizables mientras el plugin no se distribuya |
 
 Datasets (D-026):
 
 | Dataset | Licencia | Estado |
 |---|---|---|
 | Vocadito | Creative Commons, sin versión confirmada ([Zenodo](https://zenodo.org/records/5557945)) | ⚠️ Comprobar el campo de licencia de Zenodo al descargarlo |
-| Dagstuhl ChoirSet | CC BY 4.0, según el paper de TISMIR y mirdata ([Zenodo](https://zenodo.org/record/4608395)) | ⚠️ Comprobar el campo de licencia de Zenodo |
-| ESMUC Choir | **Licencia no encontrada**; un póster de 2020 lo marcaba como privado ([Zenodo](https://zenodo.org/records/5848990)) | ❌ No usar hasta confirmarla |
+| Dagstuhl ChoirSet | **CC BY-NC-SA 4.0** según el campo de licencia de Zenodo (v1.2.3, registro 4618287); no CC BY como decían las fuentes secundarias | ✅ Válida para evaluación y entrenamiento en uso privado (D-065). ❌ No se pueden incluir sus datos ni modelos entrenados con ella en un producto comercial |
+| Vocadito | CC BY 4.0 (Zenodo, registro 5578807) | ✅ Verificada al descargar (21-12-2026) |
+| GuitarSet v1.1.0 | **CC BY 4.0** (campo de licencia de Zenodo, registro 3371780) | ✅ Verificada al descargar (21-12-2026): anotaciones y audio de micro (696 MB, MD5 verificado). Permite incluso uso comercial con atribución |
+| ESMUC Choir, Cantoría, Choral Singing Dataset | **CC BY-NC 4.0** (campo de licencia de Zenodo) | ✅ Verificadas al descargar (22-12-2026). Uso privado (D-065) |
+| GTSinger, VocalSet | CC BY-NC-SA 4.0 y CC BY 4.0 | ✅ Verificadas al descargar (22-12-2026); condiciones en D-067 |
 
 ---
 

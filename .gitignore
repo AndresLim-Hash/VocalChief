@@ -1,4 +1,6 @@
 build*/
-external/
 *.log
 .vs/
+data/
+poc_audio/
+.venv-ml/

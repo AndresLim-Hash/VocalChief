@@ -165,6 +165,7 @@ La columna "Modo" indica en qué modos aplica: **L** = LIVE, **S** = STUDIO.
 | RF-AN-05 | Consonantes y respiraciones: las voces no se desplazan de forma artificial (pass-through atenuado o congelado, configurable) | IMP | L/S | RF-AN-01 |
 | RF-AN-06 | F0 neuronal de alta precisión en STUDIO | IMPT | S | Runtime ML |
 | RF-AN-07 | Ventana de análisis adaptada al registro detectado | IMP | L | RF-AN-02 |
+| RF-AN-08 | Puerta de entrada configurable por el usuario: −50 dBFS por defecto, −40 dBFS recomendado con diafonía (coro, directo) (D-054) | IMP | L/S | RF-AN-01 |
 
 ### 6.2 Control armónico
 | ID | Requisito | Prioridad | Modo | Depende de |
@@ -256,8 +257,8 @@ La columna "Modo" indica en qué modos aplica: **L** = LIVE, **S** = STUDIO.
 ### 6.7 Requisitos no funcionales
 | ID | Requisito | Objetivo inicial (se confirma en la Etapa 4) | Prioridad |
 |---|---|---|---|
-| RNF-01 | Latencia de audio en LIVE | ≤ 10 ms con nota mínima de la lead ≥ G3; ≤ 15 ms con nota mínima ≥ E2 (48 kHz, sin contar el buffer del host) | IMP |
-| RNF-02 | Latencia de decisión de nota | ≤ 40 ms tras un cambio de nota estable | IMP |
+| RNF-01 | Latencia de audio en LIVE | ≤ 10 ms en los tres registros, incluido Grave (nota mínima ≥ D2) (48 kHz, sin contar el buffer del host) (D-051) | IMP |
+| RNF-02 | Latencia de decisión de nota | Mediana medida desde que la F0 llega a la nota: ≤ 40 ms en Media y Aguda, ≤ 50 ms en Grave. El p90 se vigila aparte (KI-006) (D-051) | IMP |
 | RNF-03 | Latencia de decisión de acorde (Auto) | ≤ 1/4 de beat tras el cambio real | IMPT |
 | RNF-04 | CPU en LIVE, 4 voces + análisis | ≤ 15 % de un núcleo en i5-11 / Ryzen 5600 / M1, a 48 kHz y 128 muestras | IMP |
 | RNF-05 | CPU en STUDIO en tiempo real, 4 voces HQ | ≤ 50 % de un núcleo | IMP |

@@ -36,7 +36,7 @@ En el último caso la UI avisa: «El DAW no ha conectado las salidas H1–H4: se
 
 | Modo | Latencia reportada al host | Latencia real de las armonías | Lead |
 |---|---|---|---|
-| **LIVE** | **0** | Análisis PSOLA/F0. Objetivo: ≤ 10 ms con nota mínima ≥ G3 y ≤ 15 ms con ≥ E2 (RNF-01, D-024) | sin retardo |
+| **LIVE** | **0** | Análisis PSOLA/F0. Objetivo: ≤ 10 ms en los tres registros, Grave incluido (RNF-01, D-024, D-051) | sin retardo |
 | **LIVE + "Alinear lead"** (opción) | = latencia de las armonías | igual | retrasada lo mismo, alineada con las armonías |
 | **STUDIO** | **`L_studio` fija** (look-ahead de decisión + shifter HQ; valor tras la PoC-4) | compensada por el host | retrasada `L_studio`, compensada |
 
@@ -45,7 +45,7 @@ Reglas:
 2. **El bypass del host respeta la latencia:** `processBlockBypassed` retrasa la entrada lo mismo que declara el plugin (fallo encontrado y corregido en apeSCape).
 3. **Tesitura de la lead:** el parámetro *Registro* (Aguda/Media/Grave, o Auto mientras el transporte está parado) fija la ventana máxima de análisis y, con ella, la latencia de LIVE.
 4. **Por qué LIVE reporta 0:** la lead debe sonar al instante en los auriculares del cantante. Que las armonías lleguen entre 10 y 15 ms más tarde queda dentro de la asincronía natural de un grupo vocal: la investigación de la Etapa 1 midió de 10 a 95 ms entre cantantes reales y un umbral de fusión de unos 40 ms.
-5. **Decisión armónica:** la nota se decide en ≤ 40 ms (RNF-02) y el acorde de Auto en ≤ 1/4 de beat (RNF-03). Ese retardo no es latencia de audio: la voz sigue sonando con la decisión anterior hasta que llega la nueva.
+5. **Decisión armónica:** la nota se decide en ≤ 40 ms en mediana desde que la voz llega a ella, ≤ 50 ms en Grave (RNF-02, D-051) y el acorde de Auto en ≤ 1/4 de beat (RNF-03). Ese retardo no es latencia de audio: la voz sigue sonando con la decisión anterior hasta que llega la nueva.
 
 ## 5. Transporte
 - **Datos que se leen del host:** PPQ, tempo, compás, estado de reproducción, bucle y posición del inicio del compás.
