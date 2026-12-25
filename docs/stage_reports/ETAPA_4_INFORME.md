@@ -1,6 +1,6 @@
 # INFORME DE ETAPA — Etapa 4: Pruebas de concepto
 
-Fecha de cierre: 25-12-2026 · Estado: **pendiente de validación del usuario**
+Fecha de cierre: 25-12-2026 · Estado: **validada por el usuario** el 25-12-2026, con todas las decisiones del §6
 
 ## 1. Objetivos iniciales
 Comprobar con pruebas pequeñas e independientes las tecnologías que podían invalidar la arquitectura, y descartar las que no superen su criterio.
@@ -56,7 +56,7 @@ Detalle en `docs/poc/`. CPU de pruebas: Intel de 8 núcleos a 2,6 GHz.
 ## 6. Decisiones adoptadas
 **Aprobadas en esta etapa:** D-047, D-051, D-054, D-059, D-065, D-067, D-070, D-071 y D-073.
 
-**Pendientes de aprobar con este informe:**
+**Aprobadas con este informe:**
 
 | Decisión | En pocas palabras |
 |---|---|
@@ -86,7 +86,7 @@ Detalle en `docs/poc/`. CPU de pruebas: Intel de 8 núcleos a 2,6 GHz.
 | Host: MIDI, sidechain, salidas y latencia | ✅ Ableton / ⏳ resto de DAW (Etapa 11) |
 | Calidad de LIVE | ⚠️ «Regular»: primer trabajo de la Etapa 5 |
 | Acordes ≥ 75 % con audio real | ❌ 72,4 % en guitarra |
-| Validación del usuario | ⏳ |
+| Validación del usuario | ✅ |
 
 ## 10. Próxima etapa
 **Etapa 5: motor de audio y análisis.** Primer VocalChief que transpone tu voz en tiempo real, en VST3 y Standalone.
