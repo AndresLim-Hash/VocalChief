@@ -1,6 +1,6 @@
 # VocalChief: entrenamientos (PoC-7/8)
 
-Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: entrenado** (200 000 pasos, 24-12-2026) y **descartado** tras la escucha del usuario: el HQ es mejor (D-070). **INDEPENDENT: entrenado** (100 000 pasos, 24-12-2026), a falta de la escucha final sobre el HQ.
+Preparado y comprobado el 22-12-2026. **Acordes: entrenado** el 22-12-2026 (72,4 % en progresiones no vistas; `poc/POC5_ACORDES.md`). **CLONE: entrenado** (200 000 pasos, 24-12-2026) y **descartado** tras la escucha del usuario: el HQ es mejor (D-070). **INDEPENDENT: entrenado** (100 000 pasos, 24-12-2026) y **aprobado por el usuario** aplicado sobre el HQ (D-071).
 
 Desde la carpeta del proyecto, en PowerShell:
 
@@ -84,3 +84,4 @@ Distancia espectral en cantantes no vistos: 0,551 (140 000), 0,549 (160 000) y 0
 - Error de envolvente en canciones no vistas: 3,80 dB (60 fragmentos). Sin caídas; 4 h 36 min.
 - Mismos fragmentos sobre el HQ: tono sin cambios apreciables (1,7–2,6 cents; saltos de más de media octava, 0,6–1,4 % frente a 0,6–1,0 % del HQ solo). Distancia al timbre medio real, 4,2 dB (4,1 en el paso 8000): **esa medida no mejoró con el resto del entrenamiento**. La diferencia de audio entre ambos es de −14,7 dB.
 - Audios: `prueba_hq/audios` (final) y `prueba_hq/audios_paso8000`. Los de `independent/escucha` usan el vocoder CLONE descartado (D-070).
+- **Escucha del usuario (25-12-2026): le convence como otra voz** (D-071).
