@@ -108,7 +108,7 @@ lead (mono/estéreo→mono)
 ### STUDIO (tiempo real HQ)
 - Se reporta una latencia fija `L_studio` (look-ahead de decisión + latencia del shifter HQ), que se fijará tras las PoC.
 - La decisión de nota usa la nota siguiente, y el arreglo viene del snapshot Viterbi.
-- El shifter de cada voz es `HqShifter` (Signalsmith Stretch con formantes, 80 ms) si sube ≥ +7, y PSOLA retrasado en el resto (D-059/D-060, PoC-4). WORLD queda como alternativa sin evaluar.
+- El shifter de cada voz es siempre `HqShifter` (Signalsmith Stretch con formantes, 80 ms; D-059 y D-073). PSOLA solo se usa en LIVE. WORLD queda como alternativa sin evaluar.
 
 ### STUDIO, render HQ (offline)
 - Se activa si el usuario marca "Render HQ" o si el host avisa de forma fiable de que está renderizando offline.
@@ -163,7 +163,7 @@ Arrangement (inmutable, del compositor)
 | VST3 / ASIO | Incluidos en JUCE / SDK de Steinberg | MIT (VST3 ≥ 3.8); ASIO propietario gratuito o GPLv3 | ⚠️ Comprobar qué versión del SDK VST3 trae JUCE 9.0.4. ASIO solo afecta a la Standalone; aceptar su licencia propietaria |
 | Shifter LIVE | **PSOLA propio** | propia | — |
 | F0 LIVE | **MPM/NSDF + YIN + votos, propios** | propia | — |
-| Shifter STUDIO | **Signalsmith Stretch 1.4.0** (+ Linear 0.6.4) en `external/`, híbrido con PSOLA (D-060) | MIT | ✅ LICENSE leído al importarlo (`THIRD_PARTY.md`); latencia medida en la PoC-4: 80 ms con bloque de 80 ms (D-059) |
+| Shifter STUDIO | **Signalsmith Stretch 1.4.0** (+ Linear 0.6.4) en `external/`, único shifter de STUDIO (D-073) | MIT | ✅ LICENSE leído al importarlo (`THIRD_PARTY.md`); latencia medida en la PoC-4: 80 ms con bloque de 80 ms (D-059) |
 | Vocoder STUDIO (candidato) | **WORLD** | BSD modificada | ✅ según el sitio oficial ([descarga](https://www.isc.meiji.ac.jp/~mmorise/world/english/download.html)); revisar LICENSE.txt al importarlo |
 | Acordes / tonalidad | **Front-end, plantillas y HMM causal propios** (D-061) + perfiles de Temperley (D-062); CRNN aplazado (PoC-5) | propia | — |
 | Motor armónico | **Propio** | propia | — |

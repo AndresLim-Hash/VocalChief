@@ -84,7 +84,8 @@ Hacia arriba, Signalsmith da 0,966–0,980 frente a 0,937–0,975 de PSOLA. En �
   - Signalsmith gana claramente en los saltos ascendentes grandes (+9 y +12): reduce a la mitad o a un tercio los errores de afinación, conserva los formantes igual que PSOLA y suena más armónico.
   - En los saltos descendentes, PSOLA conserva mejor el timbre y, en voces limpias, también la afinación.
   - **Ninguno es mejor en todo.**
-- **Propuesta (D-060):** un shifter STUDIO **híbrido por voz** según el intervalo:
+- **Resultado (25-12-2026, D-073):** el usuario elige el HQ como único motor de STUDIO. La propuesta siguiente queda descartada.
+- **Propuesta (D-060, descartada):** un shifter STUDIO **híbrido por voz** según el intervalo:
   - Signalsmith cuando la voz sube ≥ +7;
   - PSOLA Nearest en el resto, retrasado hasta `L_studio` para que todas las voces queden alineadas.
 
