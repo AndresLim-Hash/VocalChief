@@ -48,54 +48,118 @@ void row (juce::Graphics& g, juce::Rectangle<int>& area, const juce::String& nam
     auto line = area.removeFromTop (20);
     g.setFont (Theme::font (12.0f));
     g.setColour (Theme::dim);
-    g.drawText (name, line.removeFromLeft (170), juce::Justification::centredLeft);
+    g.drawText (name, line.removeFromLeft (130), juce::Justification::centredLeft);
     g.setColour (valueColour);
     g.drawText (value, line, juce::Justification::centredLeft);
 }
-
-juce::String yesNo (bool b) { return b ? juce::String::fromUTF8 ("sí") : "no"; }
 
 juce::String noteName (int n) { return n < 0 ? juce::String (juce::String::fromUTF8 ("—")) : juce::MidiMessage::getMidiNoteName (n, true, true, 4); }
 }
 
 VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEditor (p), processor (p)
 {
-    auto setup = [this] (juce::ComboBox& box, const juce::String& id,
-                         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>& att)
+    addChoice (key, "key");
+    addChoice (scale, "scale");
+    addChoice (reg, "register");
+    addChoice (midiMode, "midiMode");
+    addChoice (output, "outputMode");
+    addSlider (leadLevel, "leadLevel", Theme::silver);
+    addSlider (gate, "gate", Theme::silver);
+    addSlider (consonants, "consonants", Theme::silver);
+    addSlider (glide, "glide", Theme::silver);
+    align.box.setButtonText (juce::String::fromUTF8 ("Alinear lead con las armonías"));
+    align.box.setColour (juce::ToggleButton::textColourId, Theme::text);
+    align.box.setColour (juce::ToggleButton::tickColourId, Theme::accent);
+    addAndMakeVisible (align.box);
+    align.attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state, "alignLead", align.box);
+    for (int v = 0; v < vc::numVoices; ++v)
     {
-        if (auto* param = dynamic_cast<juce::AudioParameterChoice*> (processor.state.getParameter (id)))
-            box.addItemList (param->choices, 1);
-        box.setColour (juce::ComboBox::backgroundColourId, Theme::well);
-        box.setColour (juce::ComboBox::outlineColourId, Theme::panelEdge);
-        box.setColour (juce::ComboBox::textColourId, Theme::text);
-        addAndMakeVisible (box);
-        att = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processor.state, id, box);
-    };
-    setup (outputMode, "outputMode", outputAtt);
-    setup (midiMode, "midiMode", midiAtt);
-    setup (latency, "testLatency", latencyAtt);
-    tones.setColour (juce::ToggleButton::textColourId, Theme::text);
-    tones.setColour (juce::ToggleButton::tickColourId, Theme::accent);
-    addAndMakeVisible (tones);
-    tonesAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state, "testTones", tones);
-
-    setSize (820, 520);
-    startTimerHz (15);
+        auto& s = strips[(size_t) v];
+        const juce::String id = "h" + juce::String (v + 1);
+        addChoice (s.mode, id + "Mode");
+        addChoice (s.degrees, id + "Degrees");
+        addSlider (s.semitones, id + "Semitones", Theme::voice (v));
+        addSlider (s.level, id + "Level", Theme::voice (v));
+        addSlider (s.pan, id + "Pan", Theme::voice (v));
+    }
+    setSize (900, 600);
+    timerCallback();
+    startTimerHz (20);
 }
 
 VocalChiefEditor::~VocalChiefEditor() { stopTimer(); }
 
+void VocalChiefEditor::addChoice (Choice& c, const juce::String& id)
+{
+    if (auto* param = dynamic_cast<juce::AudioParameterChoice*> (processor.state.getParameter (id)))
+        c.box.addItemList (param->choices, 1);
+    c.box.setColour (juce::ComboBox::backgroundColourId, Theme::well);
+    c.box.setColour (juce::ComboBox::outlineColourId, Theme::panelEdge);
+    c.box.setColour (juce::ComboBox::textColourId, Theme::text);
+    addAndMakeVisible (c.box);
+    c.attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (processor.state, id, c.box);
+}
+
+void VocalChiefEditor::addSlider (Fader& f, const juce::String& id, juce::Colour colour)
+{
+    f.box.setSliderStyle (juce::Slider::LinearHorizontal);
+    f.box.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
+    f.box.setColour (juce::Slider::trackColourId, colour.withAlpha (0.7f));
+    f.box.setColour (juce::Slider::backgroundColourId, Theme::well);
+    f.box.setColour (juce::Slider::thumbColourId, colour);
+    f.box.setColour (juce::Slider::textBoxTextColourId, Theme::text);
+    f.box.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    addAndMakeVisible (f.box);
+    f.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.state, id, f.box);
+    if (auto* param = processor.state.getParameter (id); param != nullptr && param->getLabel().isNotEmpty())
+        f.box.setTextValueSuffix (" " + param->getLabel());
+}
+
+void VocalChiefEditor::timerCallback()
+{
+    // Cada modo enseña solo su control de intervalo.
+    for (auto& s : strips)
+    {
+        const int mode = s.mode.box.getSelectedItemIndex();
+        s.semitones.box.setVisible (mode == (int) vc::VoiceMode::Fixed);
+        s.degrees.box.setVisible (mode == (int) vc::VoiceMode::Diatonic);
+    }
+    repaint();
+}
+
+juce::Rectangle<int> VocalChiefEditor::stripArea (int v) const { return { 20 + v * 217, 218, 209, 178 }; }
+
 void VocalChiefEditor::resized()
 {
-    auto controls = juce::Rectangle<int> (20 + 9 + 170, 354, 380 - 9 - 170 - 20, 24);
-    outputMode.setBounds (controls);
-    midiMode.setBounds (controls.translated (0, 34));
-    latency.setBounds (controls.translated (0, 68));
-    tones.setBounds (controls.translated (0, 102));
+    for (int v = 0; v < vc::numVoices; ++v)
+    {
+        auto& s = strips[(size_t) v];
+        auto r = stripArea (v).reduced (10, 0).withTrimmedTop (56);
+        s.mode.box.setBounds (r.removeFromTop (24));
+        r.removeFromTop (5);
+        const auto interval = r.removeFromTop (24);
+        s.degrees.box.setBounds (interval);
+        s.semitones.box.setBounds (interval);
+        r.removeFromTop (5);
+        s.level.box.setBounds (r.removeFromTop (24).withTrimmedLeft (34));
+        s.pan.box.setBounds (r.removeFromTop (24).withTrimmedLeft (34));
+    }
+    auto cell = [] (int x, int row) { return juce::Rectangle<int> (x, 440 + row * 29, 165, 24); };
+    key.box.setBounds (cell (110, 0).withWidth (80));
+    scale.box.setBounds (cell (195, 0).withWidth (80));
+    reg.box.setBounds (cell (110, 1));
+    midiMode.box.setBounds (cell (110, 2));
+    output.box.setBounds (cell (110, 3));
+    leadLevel.box.setBounds (cell (385, 0));
+    gate.box.setBounds (cell (385, 1));
+    consonants.box.setBounds (cell (385, 2));
+    glide.box.setBounds (cell (385, 3));
+    align.box.setBounds (299, 556, 250, 24);
 }
 
 void VocalChiefEditor::paint (juce::Graphics& g)
 {
+    const auto u8 = [] (const char* s) { return juce::String::fromUTF8 (s); };
     auto& t = processor.telemetry;
     g.fillAll (Theme::bg);
 
@@ -108,86 +172,93 @@ void VocalChiefEditor::paint (juce::Graphics& g)
     g.drawText ("CHIEF", 20 + vocalWidth, 10, 120, 32, juce::Justification::centredLeft);
     g.setFont (Theme::caps (10.0f));
     g.setColour (Theme::dim);
-    g.drawText (juce::String::fromUTF8 ("BLACKPANDA  ·  POC-9 HOST / DAW  ·  ") + juce::String (JucePlugin_VersionString), 20, 40, 400, 14,
-                juce::Justification::centredLeft);
+    g.drawText (u8 ("BLACKPANDA  ·  LIVE  ·  ") + juce::String (JucePlugin_VersionString), 20, 40, 400, 14, juce::Justification::centredLeft);
     g.setFont (Theme::font (12.0f));
-    g.drawText (juce::String ("Formato: ") + juce::AudioProcessor::getWrapperTypeDescription (processor.wrapperType)
-                    + juce::String::fromUTF8 ("   ·   ") + juce::String (processor.getSampleRate() / 1000.0, 1) + juce::String::fromUTF8 (" kHz   ·   bloque máx. ")
-                    + juce::String (t.maxBlockSeen.load()),
-                420, 18, 380, 20, juce::Justification::centredRight);
+    g.drawText (juce::AudioProcessor::getWrapperTypeDescription (processor.wrapperType) + u8 ("   ·   ") + juce::String (processor.getSampleRate() / 1000.0, 1)
+                    + " kHz", 580, 18, 300, 20, juce::Justification::centredRight);
 
-    // MIDI (rosa: expresión MIDI en la familia).
+    // Voz principal: qué está haciendo y qué nota se ha decidido.
     {
-        auto area = juce::Rectangle<int> (20, 66, 380, 150);
-        drawPanel (g, area, "MIDI", Theme::pink);
-        auto r = area.reduced (9, 0).withTrimmedTop (32);
-        const bool any = t.midiNoteOns.load() > 0;
-        row (g, r, "Notas recibidas", juce::String (t.midiNoteOns.load()), any ? Theme::good : Theme::danger);
-        row (g, r, juce::String::fromUTF8 ("Última nota / canal"), noteName (t.lastNote.load()) + "  /  " + juce::String (t.lastChannel.load()));
-        if (! any)
-            row (g, r, "", juce::String::fromUTF8 ("No llega MIDI: enruta una pista MIDI a VocalChief"), Theme::danger);
+        auto area = juce::Rectangle<int> (20, 66, 426, 140);
+        drawPanel (g, area, "VOZ PRINCIPAL", Theme::accent);
+        static const char* names[] = { "Silencio", "Sin altura (consonante o aire)", "En movimiento", "Nota estable" };
+        const juce::Colour colours[] = { Theme::dim, Theme::warning, Theme::accent2, Theme::good };
+        const int state = juce::jlimit (0, 3, t.leadState.load());
+        g.setFont (Theme::font (44.0f, true));
+        g.setColour (state == 3 ? Theme::text : Theme::dim);
+        g.drawText (noteName (t.leadNote.load()), area.getX() + 14, area.getY() + 40, 110, 60, juce::Justification::centred);
+        auto r = area.withTrimmedLeft (140).withTrimmedTop (32);
+        const float f0 = t.leadF0.load(), rms = t.leadRms.load();
+        row (g, r, "Estado", u8 (names[state]), colours[state]);
+        row (g, r, "Frecuencia", f0 > 0.0f ? juce::String (f0, 1) + " Hz" : u8 ("—"));
+        row (g, r, "Confianza", juce::String (juce::roundToInt (100.0f * juce::jlimit (0.0f, 1.0f, t.leadClarity.load()))) + " %");
+        row (g, r, "Nivel", rms > 1.0e-5f ? juce::String (juce::Decibels::gainToDecibels (rms), 1) + " dBFS" : juce::String ("silencio"));
     }
 
-    // Entradas.
+    // Conexiones con el DAW.
     {
-        auto area = juce::Rectangle<int> (420, 66, 380, 150);
-        drawPanel (g, area, "ENTRADAS", Theme::silver);
-        auto r = area.reduced (9, 0).withTrimmedTop (32);
-        const auto db = [] (float rms) { return rms > 1.0e-6f ? juce::String (juce::Decibels::gainToDecibels (rms), 1) + " dBFS" : juce::String ("silencio"); };
-        row (g, r, "Lead (canales)", juce::String (t.mainInChannels.load()) + juce::String::fromUTF8 ("   ·   ") + db (t.leadRms.load()));
-        const int sc = t.sidechainChannels.load();
-        row (g, r, "Sidechain (canales)", sc > 0 ? juce::String (sc) + juce::String::fromUTF8 ("   ·   ") + db (t.sidechainRms.load()) : juce::String ("no conectado"),
-             sc > 0 ? Theme::good : Theme::dim);
-        row (g, r, "Transporte", t.hasTransport.load() ? (t.playing.load() ? juce::String ("en marcha") : juce::String ("parado"))
-                                                      : juce::String (juce::String::fromUTF8 ("sin información")));
-        row (g, r, "PPQ / BPM", juce::String (t.ppq.load(), 2) + "  /  " + juce::String (t.bpm.load(), 1));
+        auto area = juce::Rectangle<int> (454, 66, 426, 140);
+        drawPanel (g, area, "CONEXIONES", Theme::pink);
+        auto r = area.reduced (14, 0).withTrimmedTop (32);
+        const int count = t.midiNoteOns.load();
+        row (g, r, "MIDI", count > 0 ? juce::String (count) + u8 (" notas · última ") + noteName (t.lastNote.load()) + " (canal " + juce::String (t.lastChannel.load()) + ")"
+                                     : u8 ("no llega"), count > 0 ? Theme::good : Theme::dim);
+        row (g, r, "Sidechain", t.sidechainChannels.load() > 0 ? juce::String ("conectado") : juce::String ("sin conectar"),
+             t.sidechainChannels.load() > 0 ? Theme::good : Theme::dim);
+        const int aux = t.activeAuxOutputs.load(), onMain = t.voicesOnMain.load();
+        juce::String outText = t.stemsActive.load() ? "STEMS" : "MIX";
+        juce::Colour outColour = Theme::text;
+        if (t.stemsFallback.load())
+        {
+            outText = u8 ("MIX: ninguna pista usa H1-H4 todavía");
+            outColour = Theme::warning;
+        }
+        else if (onMain != 0)
+        {
+            outText = "STEMS; por la principal:";
+            for (int v = 0; v < vc::numVoices; ++v)
+                if ((onMain >> v) & 1)
+                    outText << " H" << (v + 1);
+            outColour = Theme::warning;
+        }
+        row (g, r, "Salida", outText, outColour);
+        row (g, r, "Salidas H1-H4", juce::String (aux) + " de 4 conectadas", aux > 0 ? Theme::good : Theme::dim);
+        row (g, r, "Latencia", t.latencyPending.load() ? u8 ("se aplicará al parar el transporte") : juce::String (t.latencyApplied.load()) + " muestras",
+             t.latencyPending.load() ? Theme::warning : Theme::text);
     }
 
     // Voces H1-H4 (colores de voz, D-044).
+    for (int v = 0; v < vc::numVoices; ++v)
     {
-        auto area = juce::Rectangle<int> (20, 228, 780, 80);
-        drawPanel (g, area, "VOCES (TONOS DE PRUEBA)", Theme::text);
-        for (int v = 0; v < vc::numVoices; ++v)
-        {
-            auto cell = juce::Rectangle<int> (29 + v * 192, 260, 180, 38);
-            g.setColour (Theme::well);
-            g.fillRoundedRectangle (cell.toFloat(), 4.0f);
-            const int note = t.voiceNote[v].load();
-            g.setColour (note >= 0 ? Theme::voice (v) : Theme::panelEdge);
-            g.drawRoundedRectangle (cell.toFloat().reduced (0.5f), 4.0f, 1.0f);
-            g.setFont (Theme::caps (11.5f));
-            g.drawText ("H" + juce::String (v + 1), cell.withTrimmedLeft (10), juce::Justification::centredLeft);
-            g.setFont (Theme::font (13.0f, true));
-            g.setColour (note >= 0 ? Theme::text : Theme::dim);
-            g.drawText (noteName (note), cell.withTrimmedRight (10), juce::Justification::centredRight);
-        }
-    }
-
-    // Ajustes de la prueba.
-    {
-        auto area = juce::Rectangle<int> (20, 320, 380, 180);
-        drawPanel (g, area, "PRUEBA", Theme::accent);
+        const auto area = stripArea (v);
+        const auto colour = Theme::voice (v);
+        drawPanel (g, area, "H" + juce::String (v + 1), colour);
+        const int note = t.voiceNote[v].load();
+        g.setFont (Theme::font (22.0f, true));
+        g.setColour (note >= 0 ? colour : Theme::panelEdge);
+        g.drawText (noteName (note), area.getX() + 60, area.getY() + 14, area.getWidth() - 72, 30, juce::Justification::centredRight);
         g.setFont (Theme::font (12.0f));
         g.setColour (Theme::dim);
-        const char* names[] = { "Salida", "MIDI directo", "Latencia (muestras)", "" };
-        for (int i = 0; i < 4; ++i)
-            g.drawText (juce::String::fromUTF8 (names[i]), 29, 354 + i * 34, 170, 24, juce::Justification::centredLeft);
+        if (strips[(size_t) v].mode.box.getSelectedItemIndex() == (int) vc::VoiceMode::Midi)
+            g.drawText (u8 ("Canta la nota MIDI"), area.getX() + 12, area.getY() + 85, 180, 24, juce::Justification::centredLeft);
+        g.drawText ("Nivel", area.getX() + 12, area.getY() + 114, 40, 24, juce::Justification::centredLeft);
+        g.drawText ("Pan", area.getX() + 12, area.getY() + 138, 40, 24, juce::Justification::centredLeft);
     }
 
-    // Salidas y latencia (plata: SALIDA en la familia).
+    drawPanel (g, { 20, 408, 860, 178 }, "AJUSTES", Theme::silver);
+    g.setFont (Theme::font (12.0f));
+    g.setColour (Theme::dim);
+    static const char* left[] = { "Tonalidad", "Tesitura", "MIDI", "Salida" };
+    static const char* right[] = { "Nivel lead", "Puerta", "Consonantes", "Glide" };
+    for (int i = 0; i < 4; ++i)
     {
-        auto area = juce::Rectangle<int> (420, 320, 380, 180);
-        drawPanel (g, area, "SALIDA", Theme::silver);
-        auto r = area.reduced (9, 0).withTrimmedTop (32);
-        row (g, r, "Salidas H1-H4 activas", juce::String (t.activeAuxOutputs.load()) + " de 4",
-             t.activeAuxOutputs.load() > 0 ? Theme::good : Theme::dim);
-        row (g, r, "Modo efectivo", t.stemsActive.load() ? juce::String ("STEMS") : juce::String ("MIX"));
-        if (t.stemsFallback.load())
-            row (g, r, "", juce::String::fromUTF8 ("El DAW no conectó H1-H4: se usa MIX"), Theme::danger);
-        row (g, r, "Latencia declarada", juce::String (t.latencyApplied.load()) + " muestras");
-        if (t.latencyPending.load())
-            row (g, r, "", juce::String::fromUTF8 ("Se aplicará al parar el transporte: ") + juce::String (t.latencyRequested.load()),
-                 Theme::warning);
-        row (g, r, "Render offline (host)", yesNo (t.nonRealtime.load()));
+        g.drawText (left[i], 32, 440 + i * 29, 78, 24, juce::Justification::centredLeft);
+        g.drawText (right[i], 299, 440 + i * 29, 86, 24, juce::Justification::centredLeft);
     }
+    auto help = juce::Rectangle<int> (580, 440, 286, 140);
+    g.drawFittedText (u8 ("Diatónico: la voz sigue la tonalidad elegida.\n"
+                          "Intervalo fijo: siempre los mismos semitonos.\n"
+                          "MIDI: canta la nota que tocas.\n\n"
+                          "Tesitura: elige la más aguda que cubra tu voz. Grave llega a Re2, Media a La2 y Aguda a Mi3."),
+                      help, juce::Justification::topLeft, 8);
 }

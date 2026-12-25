@@ -1,9 +1,11 @@
 // VcHostTests: el plugin real sometido a lo que hacen los DAW (patrón de apeSCape/tests/HostTests.cpp, D-041).
-// PoC-9: buses, latencia declarada = medida (también en bypass y con el transporte en marcha), MIDI → H1-H4,
-// STEMS con y sin salidas auxiliares, independencia del troceo, ninguna reserva de memoria en el audio, estado.
+// Etapa 5: buses, lead intacta, latencia declarada = medida (también en bypass), análisis de la voz, afinación de las
+// voces en cada modo, MIDI a su muestra, STEMS sin perder voces, clics, independencia del troceo, ninguna reserva de
+// memoria en el audio, frecuencias de muestreo, CPU y estado.
 #include "../src/plugin/PluginProcessor.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <new>
@@ -27,6 +29,9 @@ namespace
 {
 int failures = 0, passes = 0;
 
+/** Texto UTF-8 del código: juce::String (const char*) lo leería como Latin-1. */
+juce::String operator""_u (const char* s, size_t) { return juce::String::fromUTF8 (s); }
+
 void check (bool ok, const juce::String& name)
 {
     std::printf ("%s  %s\n", ok ? "[ OK ]" : "[FAIL]", name.toRawUTF8());
@@ -49,40 +54,47 @@ struct FakeHead : juce::AudioPlayHead
 constexpr double sr = 48000.0;
 constexpr int block = 256;
 
-void setChoice (VocalChiefProcessor& p, const char* id, int index)
+/** Valor real de cualquier parámetro (índice en los de lista). */
+void set (VocalChiefProcessor& p, const juce::String& id, float value)
 {
     auto* param = p.state.getParameter (id);
-    param->setValueNotifyingHost (param->convertTo0to1 ((float) index));
+    jassert (param != nullptr);
+    param->setValueNotifyingHost (param->convertTo0to1 (value));
 }
 
-std::unique_ptr<VocalChiefProcessor> make (bool auxOn, bool sidechainOn = false, bool stereoIn = false)
+void allModes (VocalChiefProcessor& p, vc::VoiceMode m)
+{
+    for (int v = 1; v <= vc::numVoices; ++v)
+        set (p, "h" + juce::String (v) + "Mode", (float) (int) m);
+}
+
+std::unique_ptr<VocalChiefProcessor> make (int auxMask, bool sidechainOn = false, bool stereoIn = false, double rate = sr)
 {
     auto p = std::make_unique<VocalChiefProcessor>();
     auto layout = p->getBusesLayout();
     layout.inputBuses.getReference (0) = stereoIn ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono();
     layout.inputBuses.getReference (1) = sidechainOn ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::disabled();
     for (int i = 1; i < layout.outputBuses.size(); ++i)
-        layout.outputBuses.getReference (i) = auxOn ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::disabled();
+        layout.outputBuses.getReference (i) = ((auxMask >> (i - 1)) & 1) ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::disabled();
     const bool ok = p->setBusesLayout (layout);
     jassert (ok);
     juce::ignoreUnused (ok);
-    p->setRateAndBufferSizeDetails (sr, block);
-    p->prepareToPlay (sr, block);
+    p->setRateAndBufferSizeDetails (rate, block);
+    p->prepareToPlay (rate, block);
     return p;
 }
 
 int channelsFor (VocalChiefProcessor& p) { return std::max (p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()); }
 
-/** Procesa `input` (mono, en la lead) y devuelve el buffer completo de salida concatenado por bloques. */
+/** Procesa `input` (mono, en la lead) y devuelve toda la salida. `song` lleva los eventos en muestras absolutas. */
 juce::AudioBuffer<float> run (VocalChiefProcessor& p, const std::vector<float>& input, const std::vector<int>& blocks,
-                              juce::MidiBuffer firstMidi = {}, bool bypassed = false)
+                              const juce::MidiBuffer& song = {}, bool bypassed = false)
 {
     const int ch = channelsFor (p);
     juce::AudioBuffer<float> out (ch, (int) input.size());
-    juce::AudioBuffer<float> buf (ch, 8192);
+    juce::AudioBuffer<float> buf (ch, 16384);
     int pos = 0;
     size_t bi = 0;
-    bool first = true;
     while (pos < (int) input.size())
     {
         const int n = std::min (blocks[bi++ % blocks.size()], (int) input.size() - pos);
@@ -92,7 +104,7 @@ juce::AudioBuffer<float> run (VocalChiefProcessor& p, const std::vector<float>& 
         for (int c = 0; c < in.getNumChannels(); ++c)
             in.copyFrom (c, 0, input.data() + pos, n);
         juce::MidiBuffer midi;
-        if (first) { midi = firstMidi; first = false; }
+        midi.addEvents (song, pos, n, -pos);
         if (bypassed) p.processBlockBypassed (buf, midi);
         else          p.processBlock (buf, midi);
         for (int c = 0; c < ch; ++c)
@@ -117,13 +129,48 @@ float rms (const float* x, int from, int n)
     return (float) std::sqrt (s / std::max (1, n));
 }
 
-/** Cruces por cero ascendentes por segundo ≈ frecuencia. */
-double zeroCrossFreq (const float* x, int from, int n)
+/** Voz sintética: armónicos 1/k hasta 5 kHz, con la fase continua aunque cambie la nota. `f0At(s)` = 0 → silencio. */
+template <typename F>
+std::vector<float> voice (double seconds, F f0At, double rate = sr)
 {
-    int c = 0;
-    for (int i = from + 1; i < from + n; ++i)
-        if (x[i - 1] < 0.0f && x[i] >= 0.0f) ++c;
-    return c * sr / n;
+    std::vector<float> x ((size_t) (seconds * rate), 0.0f);
+    double phase = 0.0, env = 0.0;
+    double f = 220.0;
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double want = f0At ((double) i / rate);
+        if (want > 0.0) f = want;
+        env += juce::jlimit (-1.0, 1.0, (want > 0.0 ? 1.0 : 0.0) - env) * std::min (1.0, 200.0 / rate);
+        phase += f / rate;
+        phase -= std::floor (phase);
+        double s = 0.0;
+        for (int k = 1; k * f < 5000.0; ++k) s += std::cos (juce::MathConstants<double>::twoPi * k * phase) / k;
+        x[i] = (float) (0.12 * env * s);
+    }
+    return x;
+}
+std::vector<float> steady (double seconds, double f0, double rate = sr) { return voice (seconds, [f0] (double) { return f0; }, rate); }
+double hz (double midi) { return 440.0 * std::pow (2.0, (midi - 69.0) / 12.0); }
+
+/** Nota MIDI (con decimales) mediana de un tramo; -1 si no tiene altura. */
+double heard (const float* x, int from, int n, double rate = sr)
+{
+    vc::PitchTracker t;
+    t.prepare (rate, 50.0f, vc::PitchMethod::Voted, 1200.0f);
+    std::vector<double> notes;
+    int pos = from, frames = 0;
+    while (pos < from + n)
+    {
+        const int c = std::min (t.samplesUntilFrame(), from + n - pos);
+        const bool ready = t.push (x + pos, c);
+        pos += c;
+        if (! ready || pos - from < t.windowSize()) continue;
+        ++frames;
+        if (t.frame().voiced) notes.push_back (69.0 + 12.0 * std::log2 (t.frame().f0 / 440.0));
+    }
+    if (notes.empty() || (int) notes.size() * 2 < frames) return -1.0;
+    std::nth_element (notes.begin(), notes.begin() + (long) notes.size() / 2, notes.end());
+    return notes[notes.size() / 2];
 }
 
 // Índice del canal izquierdo del bus de salida `bus` dentro del buffer completo.
@@ -141,189 +188,396 @@ void testLayouts()
     auto with = [&] (auto fn) { auto l = base; fn (l); return p.checkBusesLayoutSupported (l); };
 
     check (with ([] (auto& l) { l.inputBuses.getReference (0) = S::mono(); }), "Lead mono aceptada");
-    check (with ([] (auto& l) { l.inputBuses.getReference (0) = S::stereo(); }), "Lead estéreo aceptada");
+    check (with ([] (auto& l) { l.inputBuses.getReference (0) = S::stereo(); }), "Lead estéreo aceptada"_u);
     check (! with ([] (auto& l) { l.inputBuses.getReference (0) = S::create5point1(); }), "Lead 5.1 rechazada");
     check (with ([] (auto& l) { l.inputBuses.getReference (1) = S::disabled(); }), "Sidechain ausente aceptado");
     check (with ([] (auto& l) { l.inputBuses.getReference (1) = S::mono(); }), "Sidechain mono aceptado");
     check (! with ([] (auto& l) { l.outputBuses.getReference (0) = S::mono(); }), "Salida principal mono rechazada");
-    check (with ([] (auto& l) { for (int i = 1; i < 5; ++i) l.outputBuses.getReference (i) = S::stereo(); }), "H1-H4 estéreo aceptadas");
+    check (with ([] (auto& l) { for (int i = 1; i < 5; ++i) l.outputBuses.getReference (i) = S::stereo(); }), "H1-H4 estéreo aceptadas"_u);
     check (! with ([] (auto& l) { l.outputBuses.getReference (1) = S::mono(); }), "H1 mono rechazada");
+}
+
+void testLeadIntact()
+{
+    // Estéreo con canales distintos: tienen que salir exactos y sin retraso.
+    auto p = make (0, false, true);
+    allModes (*p, vc::VoiceMode::Off);
+    std::mt19937 rng (5);
+    std::uniform_real_distribution<float> d (-0.9f, 0.9f);
+    juce::AudioBuffer<float> buf (channelsFor (*p), 700);
+    juce::MidiBuffer midi;
+    float diff = 0.0f;
+    for (int k = 0; k < 50; ++k)
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 700; ++i) buf.setSample (c, i, d (rng));
+        juce::AudioBuffer<float> copy (buf);
+        p->processBlock (buf, midi);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 700; ++i) diff = std::max (diff, std::abs (buf.getSample (c, i) - copy.getSample (c, i)));
+    }
+    check (diff < 1.0e-6f, "La lead estéreo sale intacta y sin retraso: diferencia "_u + juce::String (diff));
 }
 
 void testLatency()
 {
     std::vector<float> impulse (12000, 0.0f);
     impulse[100] = 1.0f;
-    for (int i = 0; i < (int) std::size (VocalChiefProcessor::latencyChoices); ++i)
-    {
-        auto p = make (false);
-        setChoice (*p, "testLatency", i);
-        p->applyPendingLatency();
-        const int L = VocalChiefProcessor::latencyChoices[i];
-        check (p->getLatencySamples() == L, "Latencia declarada = " + juce::String (L));
-        auto out = run (*p, impulse, { block });
-        check (peakIndex (out.getReadPointer (0), out.getNumSamples()) == 100 + L, "Latencia medida = declarada (" + juce::String (L) + ")");
-
-        auto pb = make (false);
-        setChoice (*pb, "testLatency", i);
-        pb->applyPendingLatency();
-        auto outB = run (*pb, impulse, { block }, {}, true);
-        check (peakIndex (outB.getReadPointer (0), outB.getNumSamples()) == 100 + L, "Bypass compensa la latencia (" + juce::String (L) + ")");
-    }
+    static const char* names[] = { "Grave", "Media", "Aguda" };
+    for (int reg = 0; reg < 3; ++reg)
+        for (int align = 0; align < 2; ++align)
+        {
+            const juce::String what = juce::String (names[reg]) + (align ? ", lead alineada" : ", lead directa");
+            auto p = make (0);
+            allModes (*p, vc::VoiceMode::Off);
+            set (*p, "register", (float) reg);
+            set (*p, "alignLead", (float) align);
+            p->applyPendingLatency();
+            const int L = p->getLatencySamples();
+            check (align ? L > 0 && L <= 0.010 * sr : L == 0, what + ": latencia declarada " + juce::String (L) + " (máx. 10 ms)"_u);
+            const auto out = run (*p, impulse, { block });
+            const auto byp = run (*p, impulse, { block }, {}, true);
+            check (peakIndex (out.getReadPointer (0), out.getNumSamples()) == 100 + L
+                       && peakIndex (byp.getReadPointer (0), byp.getNumSamples()) == 100 + L,
+                   what + ": medida = declarada, también en bypass"_u);
+        }
 }
 
 void testLatencyOnlyWhenStopped()
 {
-    auto p = make (false);
+    auto p = make (0);
     FakeHead head;
     p->setPlayHead (&head);
     head.playing = true;
     std::vector<float> silence (block, 0.0f);
     run (*p, silence, { block });
-    setChoice (*p, "testLatency", 3);
+    set (*p, "alignLead", 1.0f);
     check (! p->applyPendingLatency() && p->getLatencySamples() == 0, "Con el transporte en marcha la latencia no cambia");
-    check (p->telemetry.latencyPending.load(), "…y queda marcada como pendiente");
+    check (p->telemetry.latencyPending.load(), "…y queda marcada como pendiente"_u);
     head.playing = false;
     run (*p, silence, { block });
-    check (p->applyPendingLatency() && p->getLatencySamples() == 2048, "Al parar el transporte se aplica");
+    check (p->applyPendingLatency() && p->getLatencySamples() > 0, "Al parar el transporte se aplica");
     p->setPlayHead (nullptr);
 }
 
-void testMidiStems()
+void testAnalysis()
 {
-    auto p = make (true);
-    setChoice (*p, "outputMode", 1);              // STEMS
-    juce::MidiBuffer midi;
-    midi.addEvent (juce::MidiMessage::noteOn (2, 69, (juce::uint8) 100), 0);    // canal 2 → H2, La4
-    std::vector<float> silence (9600, 0.0f);
-    auto out = run (*p, silence, { block }, midi);
-    const int n = out.getNumSamples(), from = 2400;
+    auto p = make (0);
+    auto state = [&] { return (vc::LeadState) p->telemetry.leadState.load(); };
+    run (*p, steady (0.5, hz (57)), { block });
+    check (state() == vc::LeadState::Note && p->telemetry.leadNote.load() == 57, "Análisis: La3 sostenido = nota estable La3"_u);
+    check (std::abs (p->telemetry.leadF0.load() - 220.0f) < 1.0f && p->telemetry.leadClarity.load() > 0.9f,
+           "Análisis: "_u + juce::String (p->telemetry.leadF0.load(), 2) + " Hz, confianza " + juce::String (p->telemetry.leadClarity.load(), 2));
+    std::mt19937 rng (9);
+    std::normal_distribution<float> d (0.0f, 0.05f);
+    std::vector<float> noise (24000);
+    for (auto& x : noise) x = d (rng);
+    run (*p, noise, { block });
+    check (state() == vc::LeadState::Unvoiced, "Análisis: el ruido (consonante) no tiene altura"_u);
+    const auto out = run (*p, std::vector<float> (24000, 0.0f), { block });
+    check (state() == vc::LeadState::Silence, "Análisis: silencio"_u);
+    check (rms (out.getReadPointer (0), 4800, 19200) < 1.0e-6f, "Con la lead en silencio no sale nada");
+    run (*p, voice (0.3, [] (double s) { return hz (55.0 + 36.0 * s); }), { block });
+    check (state() == vc::LeadState::Transition, "Análisis: un portamento se reconoce como movimiento"_u);
+}
+
+void checkVoices (VocalChiefProcessor& p, const juce::AudioBuffer<float>& out, const std::array<int, 4>& expected, const juce::String& name, double rate = sr)
+{
+    juce::String detail;
+    bool ok = true;
+    const int from = (int) (0.4 * rate);
     for (int v = 0; v < vc::numVoices; ++v)
     {
-        const float e = rms (out.getReadPointer (outChannel (*p, v + 1)), from, n - from);
-        if (v == 1)
-        {
-            check (e > 0.05f, "STEMS: H2 recibe su tono (canal 2)");
-            const double f = zeroCrossFreq (out.getReadPointer (outChannel (*p, 2)), from, n - from);
-            check (std::abs (f - 440.0) < 10.0, "STEMS: H2 en La4 (" + juce::String (f, 1) + " Hz)");
-        }
-        else
-            check (e < 1.0e-6f, "STEMS: H" + juce::String (v + 1) + " en silencio");
+        const double note = heard (out.getReadPointer (outChannel (p, v + 1)), from, out.getNumSamples() - from, rate);
+        ok &= std::abs (note - expected[(size_t) v]) < 0.08 && p.telemetry.voiceNote[v].load() == expected[(size_t) v];
+        detail << " " << juce::String (note, 2);
     }
-    check (rms (out.getReadPointer (0), from, n - from) < 1.0e-6f, "STEMS: la salida principal solo lleva la lead (silencio)");
-    check (p->telemetry.stemsActive.load() && ! p->telemetry.stemsFallback.load(), "STEMS activo, sin aviso");
+    check (ok, name + ":" + detail);
 }
 
-void testStemsFallback()
+void testVoiceModes()
 {
-    auto p = make (false);
-    setChoice (*p, "outputMode", 1);              // STEMS pedido, pero sin salidas auxiliares
-    juce::MidiBuffer midi;
-    midi.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
-    std::vector<float> silence (9600, 0.0f);
-    auto out = run (*p, silence, { block }, midi);
-    check (rms (out.getReadPointer (0), 2400, 7200) > 0.02f, "Sin H1-H4 conectadas, la armonía va a la salida principal (MIX)");
-    check (p->telemetry.stemsFallback.load(), "…y se avisa");
+    const auto la3 = steady (1.0, hz (57));
+    {
+        auto p = make (15);
+        set (*p, "outputMode", 1);                                 // por defecto: diatónico, Do mayor
+        checkVoices (*p, run (*p, la3, { block }), { 64, 60, 52, 45 }, "Diatónico sobre La3 en Do mayor (Mi4 Do4 Mi3 La2)"_u);
+        set (*p, "key", 9.0f);                                     // La mayor: la 3ª pasa a Do#
+        checkVoices (*p, run (*p, la3, { block }), { 64, 61, 52, 45 }, "Al pasar a La mayor la 3ª es Do#4"_u);
+    }
+    {
+        auto p = make (15);
+        set (*p, "outputMode", 1);
+        allModes (*p, vc::VoiceMode::Fixed);
+        checkVoices (*p, run (*p, la3, { block }), { 64, 61, 52, 45 }, "Intervalo fijo +7 +4 −5 −12"_u);
+    }
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        auto p = make (15);
+        set (*p, "outputMode", 1);
+        set (*p, "midiMode", (float) mode);
+        allModes (*p, vc::VoiceMode::Midi);
+        juce::MidiBuffer midi;
+        const int notes[] = { 65, 62, 53, 50 };
+        for (int v = 0; v < 4; ++v)
+            midi.addEvent (juce::MidiMessage::noteOn (mode == 0 ? v + 1 : 1, notes[v], (juce::uint8) 100), 0);
+        checkVoices (*p, run (*p, la3, { block }, midi), { 65, 62, 53, 50 },
+                     mode == 0 ? "MIDI por canales 1-4" : "MIDI en un canal, de aguda a grave");
+        juce::MidiBuffer off;
+        off.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+        const auto out = run (*p, la3, { block }, off);
+        check (rms (out.getReadPointer (outChannel (*p, 1)), 24000, 24000) < 1.0e-6f, "…y al soltar las notas las voces callan"_u);
+    }
+    {
+        // Una sola voz en MIDI: la nota es para ella, no para H1.
+        auto p = make (15);
+        set (*p, "outputMode", 1);
+        set (*p, "h3Mode", 3);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 53, (juce::uint8) 100), 0);
+        checkVoices (*p, run (*p, la3, { block }, midi), { 64, 60, 53, 45 }, "Solo H3 en MIDI: recibe la nota tocada");
+    }
+    {
+        // Nota absoluta: aunque el cantante cambie de nota, la voz MIDI se queda en la suya.
+        auto p = make (15);
+        set (*p, "outputMode", 1);
+        allModes (*p, vc::VoiceMode::Midi);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), 0);
+        const auto out = run (*p, voice (1.5, [] (double s) { return hz (s < 0.5 ? 57 : 60); }), { block }, midi);
+        const auto* h1 = out.getReadPointer (outChannel (*p, 1));
+        const double a = heard (h1, 9600, 13000), b = heard (h1, 36000, 30000);
+        check (std::abs (a - 64.0) < 0.08 && std::abs (b - 64.0) < 0.08, "MIDI: la voz mantiene Mi4 al cambiar la lead: " + juce::String (a, 2) + " " + juce::String (b, 2));
+    }
 }
 
-void testPitchOrder()
+void testConsonants()
 {
-    auto p = make (false);
-    setChoice (*p, "midiMode", 1);
-    juce::MidiBuffer midi;
-    for (int n : { 60, 64, 67, 72 })
-        midi.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100), 0);
-    run (*p, std::vector<float> (block, 0.0f), { block }, midi);
-    const int expected[] = { 72, 67, 64, 60 };
-    bool ok = true;
-    for (int v = 0; v < 4; ++v) ok &= p->telemetry.voiceNote[v].load() == expected[v];
-    check (ok, "Un canal por altura: la más aguda a H1 … la más grave a H4");
+    std::mt19937 rng (9);
+    std::normal_distribution<float> d (0.0f, 0.05f);
+    std::vector<float> noise (24000);
+    for (auto& x : noise) x = d (rng);
+    float level[2];
+    for (int k = 0; k < 2; ++k)
+    {
+        auto p = make (15);
+        set (*p, "outputMode", 1);
+        allModes (*p, vc::VoiceMode::Fixed);
+        set (*p, "consonants", k ? 100.0f : 0.0f);
+        set (*p, "h1Level", 0.0f);
+        const auto out = run (*p, noise, { block });
+        level[k] = rms (out.getReadPointer (outChannel (*p, 1)), 4800, 19200);
+    }
+    check (level[0] < 1.0e-4f && level[1] > 0.02f, "Consonantes: 0 % las calla, 100 % las deja (" + juce::String (level[0], 5) + " / " + juce::String (level[1], 3) + ")");
+}
+
+void testStems()
+{
+    const auto la3 = steady (1.0, hz (57));
+    {
+        auto p = make (15);
+        set (*p, "outputMode", 1);
+        const auto out = run (*p, la3, { block });
+        float diff = 0.0f;
+        for (int i = 0; i < out.getNumSamples(); ++i) diff = std::max (diff, std::abs (out.getSample (0, i) - la3[(size_t) i]));
+        check (diff < 1.0e-6f && p->telemetry.stemsActive.load() && p->telemetry.voicesOnMain.load() == 0,
+               "STEMS: por la principal sale solo la lead");
+    }
+    {
+        // Solo H1 y H3 conectadas: H2 y H4 tienen que oírse por la principal (KI-017).
+        auto p = make (0b0101);
+        set (*p, "outputMode", 1);
+        const auto out = run (*p, la3, { block });
+        std::vector<float> rest ((size_t) out.getNumSamples());
+        for (int i = 0; i < out.getNumSamples(); ++i) rest[(size_t) i] = out.getSample (0, i) - la3[(size_t) i];
+        check (p->telemetry.voicesOnMain.load() == 0b1010 && rms (rest.data(), 24000, 24000) > 0.01f,
+               "STEMS a medias: H2 y H4 salen por la principal");
+        check (std::abs (heard (out.getReadPointer (outChannel (*p, 1)), 24000, 24000) - 64.0) < 0.08
+                   && std::abs (heard (out.getReadPointer (outChannel (*p, 3)), 24000, 24000) - 52.0) < 0.08,
+               "…y H1 y H3 por sus salidas"_u);
+    }
+    {
+        auto p = make (0);
+        set (*p, "outputMode", 1);
+        const auto out = run (*p, la3, { block });
+        auto mix = make (0);
+        const auto ref = run (*mix, la3, { block });
+        check (p->telemetry.stemsFallback.load() && std::abs (rms (out.getReadPointer (0), 24000, 24000) - rms (ref.getReadPointer (0), 24000, 24000)) < 1.0e-6f,
+               "STEMS sin H1-H4 conectadas: suena igual que MIX y se avisa");
+    }
+}
+
+void testClicks()
+{
+    // Lead senoidal: cualquier salto se ve en la diferencia entre muestras. Se mueven modos, notas, niveles y salida.
+    std::vector<float> sine ((size_t) (4.0 * sr));
+    for (size_t i = 0; i < sine.size(); ++i)
+        sine[i] = 0.3f * (float) std::sin (juce::MathConstants<double>::twoPi * 220.0 * (double) i / sr) * (float) std::min (1.0, (double) i / 2400.0);
+    auto step = [&] (bool moving) {
+        auto p = make (15);
+        for (int v = 1; v <= 4; ++v) set (*p, "h" + juce::String (v) + "Level", 0.0f);
+        std::mt19937 rng (21);
+        float worst = 0.0f, lastL = 0.0f, lastAux = 0.0f;
+        for (size_t pos = 0, k = 0; pos + 480 <= sine.size(); pos += 480, ++k)
+        {
+            juce::MidiBuffer midi;
+            if (moving && k % 5 == 0)
+            {
+                const juce::String id = "h" + juce::String (1 + (int) (rng() % 4));
+                switch (rng() % 5)
+                {
+                    case 0: set (*p, id + "Mode", (float) (rng() % 4)); break;
+                    case 1: set (*p, id + "Level", rng() % 2 ? 0.0f : -60.0f); break;
+                    case 2: set (*p, "outputMode", (float) (rng() % 2)); break;
+                    case 3: set (*p, "key", (float) (rng() % 12)); break;
+                    default:
+                        midi.addEvent (juce::MidiMessage::allNotesOff (1), 10);
+                        for (int n = 0; n < 4; ++n) midi.addEvent (juce::MidiMessage::noteOn (1, 48 + (int) (rng() % 16), (juce::uint8) 90), 11);
+                }
+            }
+            const std::vector<float> in (sine.begin() + (long) pos, sine.begin() + (long) pos + 480);
+            const auto out = run (*p, in, { 480 }, midi);
+            const auto* aux = out.getReadPointer (outChannel (*p, 1));
+            for (int i = 0; i < 480; ++i)
+            {
+                worst = std::max ({ worst, std::abs (out.getSample (0, i) - lastL), std::abs (aux[i] - lastAux) });
+                lastL = out.getSample (0, i);
+                lastAux = aux[i];
+            }
+        }
+        return worst;
+    };
+    const float still = step (false), moving = step (true);
+    // Las notas MIDI llegan hasta +6 semitonos por encima de la voz diatónica más aguda: pendiente ×1,5 como mucho.
+    check (moving < 1.6f * still, "Sin clics al cambiar modos, notas, niveles y salidas: salto máximo "_u + juce::String (moving, 4) + " (en reposo " + juce::String (still, 4) + ")");
 }
 
 void testChunking()
 {
     std::mt19937 rng (7);
-    std::vector<float> input (48000);
-    std::uniform_real_distribution<float> d (-0.5f, 0.5f);
-    for (auto& x : input) x = d (rng);
+    auto input = voice (2.0, [] (double s) { return s < 0.2 ? 0.0 : s < 0.8 ? hz (57) : s < 0.9 ? 0.0 : hz (60.0 + 0.3 * std::sin (35.0 * s)); });
+    std::uniform_real_distribution<float> d (-0.01f, 0.01f);
+    for (auto& x : input) x += d (rng);
     juce::MidiBuffer midi;
-    midi.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), 0);
-    midi.addEvent (juce::MidiMessage::noteOn (3, 52, (juce::uint8) 100), 0);
-
-    auto a = make (false);
-    setChoice (*a, "testLatency", 1); a->applyPendingLatency();
-    auto outA = run (*a, input, { 64 }, midi);
-    auto b = make (false);
-    setChoice (*b, "testLatency", 1); b->applyPendingLatency();
-    std::vector<int> sizes;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), 1003);
+    midi.addEvent (juce::MidiMessage::noteOff (1, 64), 50001);
+    midi.addEvent (juce::MidiMessage::noteOn (1, 67, (juce::uint8) 100), 50001);
+    std::vector<int> random;
     std::uniform_int_distribution<int> s (1, 700);
-    for (int i = 0; i < 400; ++i) sizes.push_back (s (rng));
-    auto outB = run (*b, input, sizes, midi);
-    float diff = 0.0f;
-    for (int c = 0; c < 2; ++c)
-        for (int i = 0; i < outA.getNumSamples(); ++i)
-            diff = std::max (diff, std::abs (outA.getSample (c, i) - outB.getSample (c, i)));
-    check (diff == 0.0f, "Mismo resultado con bloques de 64 y al azar (1-700): diferencia " + juce::String (diff));
+    for (int i = 0; i < 400; ++i) random.push_back (s (rng));
+    auto render = [&] (const std::vector<int>& sizes) {
+        auto p = make (0);
+        set (*p, "alignLead", 1.0f);
+        set (*p, "h1Mode", 3.0f);
+        p->applyPendingLatency();
+        return run (*p, input, sizes, midi);
+    };
+    const auto ref = render ({ 64 });
+    int k = 0;
+    static const char* names[] = { "al azar (1-700)", "de 16384 (64 veces lo anunciado)", "de 1" };
+    for (const auto& sizes : { random, std::vector<int> { 16384 }, std::vector<int> { 1 } })
+    {
+        const auto out = render (sizes);
+        float diff = 0.0f;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < ref.getNumSamples(); ++i) diff = std::max (diff, std::abs (ref.getSample (c, i) - out.getSample (c, i)));
+        check (diff == 0.0f, "Mismo resultado con bloques de 64 y " + juce::String::fromUTF8 (names[k++]) + ": diferencia " + juce::String (diff));
+    }
+}
+
+void testRates()
+{
+    for (double rate : { 44100.0, 88200.0, 96000.0, 192000.0 })
+    {
+        auto p = make (15, false, false, rate);
+        set (*p, "outputMode", 1);
+        checkVoices (*p, run (*p, steady (1.0, hz (57), rate), { block }), { 64, 60, 52, 45 }, juce::String (rate / 1000.0, 1) + " kHz", rate);
+    }
+}
+
+void testCpu()
+{
+    static const char* names[] = { "Grave", "Media", "Aguda" };
+    const auto x = steady (10.0, hz (57));
+    for (int reg = 0; reg < 3; ++reg)
+    {
+        auto p = make (15);
+        set (*p, "register", (float) reg);
+        p->applyPendingLatency();
+        const auto t0 = std::chrono::steady_clock::now();
+        run (*p, x, { 128 });
+        const double load = 10.0 * std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count(); // % de 10 s
+        check (load < 15.0, juce::String ("CPU con 4 voces, ") + names[reg] + ": " + juce::String (load, 2) + " % de un núcleo (máx. 15 %)"_u);
+    }
 }
 
 void testNoAllocations()
 {
-    auto p = make (true, true, true);
-    setChoice (*p, "outputMode", 1);
+    auto p = make (15, true, true);
     const int ch = channelsFor (*p);
+    const auto sung = steady (1.0, hz (57));
     juce::AudioBuffer<float> buf (ch, 1024);
     juce::MidiBuffer midi;
     midi.ensureSize (4096);
     std::mt19937 rng (3);
     long allocs = 0;
+    size_t at = 0;
     for (int i = 0; i < 2000; ++i)
     {
         const int n = 1 + (int) (rng() % 1024);
         buf.setSize (ch, n, false, false, true);
-        for (int c = 0; c < ch; ++c)
-            for (int k = 0; k < n; ++k) buf.setSample (c, k, (float) ((rng() % 2001) - 1000) * 0.0005f);
+        const bool noise = i % 50 > 40;
+        for (int k = 0; k < n; ++k, at = (at + 1) % sung.size())
+            for (int c = 0; c < ch; ++c)
+                buf.setSample (c, k, noise ? (float) ((int) (rng() % 2001) - 1000) * 0.0001f : sung[at]);
         midi.clear();
-        if (i % 7 == 0) midi.addEvent (juce::MidiMessage::noteOn (1 + (int) (rng() % 4), 40 + (int) (rng() % 40), (juce::uint8) 90), 0);
+        if (i % 7 == 0) midi.addEvent (juce::MidiMessage::noteOn (1 + (int) (rng() % 4), 40 + (int) (rng() % 40), (juce::uint8) 90), n / 2);
         if (i % 11 == 0) midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+        if (i % 13 == 0) set (*p, "h" + juce::String (1 + (int) (rng() % 4)) + "Mode", (float) (rng() % 4));
+        if (i % 97 == 0) { set (*p, "register", (float) (rng() % 3)); set (*p, "outputMode", (float) (rng() % 2)); p->applyPendingLatency(); }
         g_allocs = 0;
         g_armed = true;
         p->processBlock (buf, midi);
         g_armed = false;
         allocs += g_allocs.load();
     }
-    check (allocs == 0, "Ninguna reserva de memoria en processBlock (2000 bloques, MIDI, sidechain, STEMS): " + juce::String (allocs));
+    check (allocs == 0, "Ninguna reserva de memoria en processBlock (2000 bloques; voz, ruido, MIDI, modos, tesituras, STEMS): " + juce::String (allocs));
 }
 
 void testState()
 {
-    auto a = make (false);
-    setChoice (*a, "outputMode", 1);
-    setChoice (*a, "midiMode", 1);
-    setChoice (*a, "testLatency", 2);
+    auto a = make (0);
+    std::mt19937 rng (12);
+    for (auto* param : a->getParameters())
+        param->setValueNotifyingHost ((float) (rng() % 1001) * 0.001f);
     juce::MemoryBlock mb;
     a->getStateInformation (mb);
-    auto b = make (false);
+    auto b = make (0);
     b->setStateInformation (mb.getData(), (int) mb.getSize());
-    bool same = true;
-    for (auto* id : { "outputMode", "midiMode", "testLatency", "testTones" })
-        same &= a->state.getRawParameterValue (id)->load() == b->state.getRawParameterValue (id)->load();
-    check (same, "El estado guardado se recupera igual en otra instancia");
+    bool same = a->getParameters().size() > 25;
+    for (auto* param : a->getParameters())
+    {
+        const auto id = dynamic_cast<juce::AudioProcessorParameterWithID*> (param)->paramID;
+        const float x = a->state.getRawParameterValue (id)->load(), y = b->state.getRawParameterValue (id)->load();
+        if (std::abs (x - y) > 1.0e-3f)
+        {
+            same = false;
+            std::printf ("        %s: %f / %f\n", id.toRawUTF8(), x, y);
+        }
+    }
+    check (same, "El estado guardado se recupera igual en otra instancia (" + juce::String (a->getParameters().size()) + " parámetros)"_u);
     b->setStateInformation ("basura", 6);
     check (true, "Estado corrupto: no rompe");
 }
 
 void testOddBlocks()
 {
-    auto p = make (false);
-    const int ch = channelsFor (*p);
-    juce::AudioBuffer<float> empty (ch, 0);
+    auto p = make (0);
+    juce::AudioBuffer<float> empty (channelsFor (*p), 0);
     juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), 0);
     p->processBlock (empty, midi);
-    check (true, "Bloque de 0 muestras");
-    juce::AudioBuffer<float> huge (ch, block * 8);
-    huge.clear();
-    p->processBlock (huge, midi);
-    check (true, "Bloque 8 veces mayor que el anunciado: no rompe");
+    check (p->telemetry.lastNote.load() == 64, "Bloque de 0 muestras: no rompe y no pierde el MIDI");
 }
 }
 
@@ -332,12 +586,14 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI juce;
     if (argc > 2 && juce::String (argv[1]) == "--snapshot")
     {
-        // Captura de la ventana de diagnóstico con una nota en H1 y H3 (revisión visual, patrón UiSnapshot).
-        auto p = make (true);
+        // Captura de la ventana cantando La3: H1-H2 diatónicas, H3 por MIDI, H4 a intervalo fijo.
+        auto p = make (0b0101);
+        set (*p, "outputMode", 1);
+        set (*p, "h3Mode", 3);
+        set (*p, "h4Mode", 1);
         juce::MidiBuffer midi;
-        midi.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), 0);
-        midi.addEvent (juce::MidiMessage::noteOn (3, 57, (juce::uint8) 100), 0);
-        run (*p, std::vector<float> (4800, 0.1f), { block }, midi);
+        midi.addEvent (juce::MidiMessage::noteOn (1, 53, (juce::uint8) 100), 0);
+        run (*p, steady (0.5, hz (57)), { block }, midi);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         juce::File out (juce::String::fromUTF8 (argv[2]));
@@ -347,17 +603,10 @@ int main (int argc, char** argv)
         ed.reset();
         return 0;
     }
-    std::printf ("VcHostTests: PoC-9\n\n");
-    testLayouts();
-    testLatency();
-    testLatencyOnlyWhenStopped();
-    testMidiStems();
-    testStemsFallback();
-    testPitchOrder();
-    testChunking();
-    testNoAllocations();
-    testState();
-    testOddBlocks();
+    std::printf ("VcHostTests: Etapa 5, modo LIVE\n\n");
+    for (auto* test : { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems,
+                        testClicks, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
+        test();
     std::printf ("\n%d correctas, %d fallos\n", passes, failures);
     return failures == 0 ? 0 : 1;
 }

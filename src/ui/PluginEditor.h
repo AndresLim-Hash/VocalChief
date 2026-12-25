@@ -1,5 +1,5 @@
-// VocalChief: ventana de diagnóstico de la PoC-9. No es la interfaz final (Etapa 10): muestra lo que llega del host
-// para rellenar la matriz de compatibilidad en Ableton. Usa los tokens de la familia (SHARED_DESIGN_SYSTEM.md §2).
+// VocalChief: ventana de trabajo de la Etapa 5. No es la interfaz final (Etapa 10): da acceso a todos los parámetros y
+// muestra el análisis de la voz. Usa los tokens de la familia (SHARED_DESIGN_SYSTEM.md §2).
 #pragma once
 
 #include "../plugin/PluginProcessor.h"
@@ -14,13 +14,29 @@ public:
     void resized() override;
 
 private:
-    void timerCallback() override { repaint(); }
+    // El control se declara antes que su conexión: así la conexión se destruye primero.
+    template <typename Box, typename Attachment>
+    struct Control
+    {
+        Box box;
+        std::unique_ptr<Attachment> attachment;
+    };
+    using State = juce::AudioProcessorValueTreeState;
+    using Choice = Control<juce::ComboBox, State::ComboBoxAttachment>;
+    using Fader = Control<juce::Slider, State::SliderAttachment>;
+    using Toggle = Control<juce::ToggleButton, State::ButtonAttachment>;
+    struct Strip { Choice mode, degrees; Fader semitones, level, pan; };
+
+    void timerCallback() override;
+    void addChoice (Choice&, const juce::String& id);
+    void addSlider (Fader&, const juce::String& id, juce::Colour);
+    juce::Rectangle<int> stripArea (int v) const;
 
     VocalChiefProcessor& processor;
-    juce::ComboBox outputMode, midiMode, latency;
-    juce::ToggleButton tones { "Tonos de prueba" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> outputAtt, midiAtt, latencyAtt;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> tonesAtt;
+    Choice key, scale, reg, midiMode, output;
+    Fader leadLevel, gate, consonants, glide;
+    Toggle align;
+    std::array<Strip, vc::numVoices> strips;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefEditor)
 };

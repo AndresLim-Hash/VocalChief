@@ -5,22 +5,55 @@
 
 namespace
 {
+juce::String u8 (const char* s) { return juce::String::fromUTF8 (s); }
+
+juce::StringArray degreeNames()
+{
+    juce::StringArray names;
+    static const char* interval[] = { "Unísono", "2ª", "3ª", "4ª", "5ª", "6ª", "7ª", "8ª", "9ª", "10ª" };
+    for (int d = VocalChiefProcessor::firstDegree; d <= -VocalChiefProcessor::firstDegree; ++d)
+        names.add (u8 (interval[std::abs (d)]) + (d > 0 ? " arriba" : d < 0 ? " abajo" : ""));
+    return names;
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "outputMode", 1 }, "Salida",
-                                                        StringArray { "MIX", "STEMS" }, 0));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "midiMode", 1 }, "MIDI directo",
-                                                        StringArray { String::fromUTF8 ("Canales 1-4"), String::fromUTF8 ("Un canal por altura") }, 0));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "testLatency", 1 }, "Latencia de prueba",
-                                                        StringArray { "0", "480", "1024", "2048", "4096" }, 0));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "testTones", 1 }, "Tonos de prueba", true));
+    auto choice = [&] (const String& id, const String& name, StringArray items, int def) {
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, std::move (items), def));
+    };
+    auto real = [&] (const String& id, const String& name, float lo, float hi, float step, float def, const String& unit) {
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, NormalisableRange<float> (lo, hi, step), def,
+                                                           AudioParameterFloatAttributes().withLabel (unit)));
+    };
+    choice ("outputMode", "Salida", { "MIX", "STEMS" }, 0);
+    choice ("register", "Tesitura", { "Grave", "Media", "Aguda" }, 1);
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "alignLead", 1 }, "Alinear lead", false));
+    real ("leadLevel", "Nivel lead", -60.0f, 6.0f, 0.1f, 0.0f, "dB");
+    real ("gate", "Puerta", -70.0f, -30.0f, 1.0f, -50.0f, "dB");
+    real ("consonants", "Consonantes", 0.0f, 100.0f, 1.0f, 25.0f, "%");
+    real ("glide", "Glide", 0.0f, 300.0f, 1.0f, 30.0f, "ms");
+    choice ("key", "Tonalidad", { "Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si" }, 0);
+    choice ("scale", "Escala", { "Mayor", "Menor" }, 0);
+    choice ("midiMode", "MIDI directo", { "Canales 1-4", "Un canal por altura" }, 1);
+
+    // Por defecto: 5ª y 3ª por encima, 4ª y 8ª por debajo, abiertas en el estéreo.
+    static constexpr int degrees[] = { 4, 2, -3, -7 }, semis[] = { 7, 4, -5, -12 };
+    static constexpr float pans[] = { -50.0f, 50.0f, -20.0f, 20.0f };
+    for (int v = 0; v < vc::numVoices; ++v)
+    {
+        const String id = "h" + String (v + 1), name = "H" + String (v + 1) + " ";
+        choice (id + "Mode", name + "modo", { "Apagada", "Intervalo fijo", u8 ("Diatónico"), "MIDI" }, 2);
+        layout.add (std::make_unique<AudioParameterInt> (ParameterID { id + "Semitones", 1 }, name + "semitonos", -24, 24, semis[v]));
+        choice (id + "Degrees", name + "intervalo", degreeNames(), degrees[v] - VocalChiefProcessor::firstDegree);
+        real (id + "Level", name + "nivel", -60.0f, 6.0f, 0.1f, -6.0f, "dB");
+        real (id + "Pan", name + "pan", -100.0f, 100.0f, 1.0f, pans[v], "");
+    }
     return layout;
 }
 
-constexpr float toneLevel = 0.125f;                  // -18 dBFS por voz
-constexpr float panPositions[vc::numVoices] = { -0.6f, -0.2f, 0.2f, 0.6f };
+float gainOf (float dB) { return dB <= -59.9f ? 0.0f : juce::Decibels::decibelsToGain (dB); }
 }
 
 VocalChiefProcessor::VocalChiefProcessor()
@@ -34,11 +67,22 @@ VocalChiefProcessor::VocalChiefProcessor()
                           .withOutput ("H4", juce::AudioChannelSet::stereo(), false)),
       state (*this, nullptr, "VocalChief", createLayout())
 {
-    outputModeParam = state.getRawParameterValue ("outputMode");
-    midiModeParam = state.getRawParameterValue ("midiMode");
-    latencyParam = state.getRawParameterValue ("testLatency");
-    tonesParam = state.getRawParameterValue ("testTones");
-    voiceNote.fill (-1);
+    auto get = [this] (const juce::String& id) { auto* p = state.getRawParameterValue (id); jassert (p != nullptr); return p; };
+    outputModeParam = get ("outputMode");
+    midiModeParam = get ("midiMode");
+    registerParam = get ("register");
+    alignParam = get ("alignLead");
+    leadLevelParam = get ("leadLevel");
+    gateParam = get ("gate");
+    consonantsParam = get ("consonants");
+    glideParam = get ("glide");
+    keyParam = get ("key");
+    scaleParam = get ("scale");
+    for (int v = 0; v < vc::numVoices; ++v)
+    {
+        const juce::String id = "h" + juce::String (v + 1);
+        voiceParams[(size_t) v] = { get (id + "Mode"), get (id + "Semitones"), get (id + "Degrees"), get (id + "Level"), get (id + "Pan") };
+    }
     startTimerHz (10);
 }
 
@@ -81,41 +125,42 @@ void VocalChiefProcessor::updateBusInfo()
 
 void VocalChiefProcessor::numChannelsChanged() { updateBusInfo(); }
 
-int VocalChiefProcessor::requestedLatency() const
+VocalChiefProcessor::Setup VocalChiefProcessor::requestedSetup() const
 {
-    const int index = juce::jlimit (0, (int) std::size (latencyChoices) - 1, (int) latencyParam->load());
-    return latencyChoices[index];
+    return { juce::jlimit (0, 2, juce::roundToInt (registerParam->load())), alignParam->load() > 0.5f };
 }
 
-void VocalChiefProcessor::prepareToPlay (double newSampleRate, int samplesPerBlock)
+void VocalChiefProcessor::prepareToPlay (double newSampleRate, int)
 {
-    sampleRate = newSampleRate;
-    const int block = std::max (samplesPerBlock, 1);
-    // Algunos hosts (FL Studio) envían bloques mayores que el anunciado: margen ×4, y processBlock trocea si aun así no cabe.
-    leadScratch.setSize (1, block * 4, false, true, false);
+    for (int r = 0; r < 3; ++r)
+        engines[(size_t) r].prepare (newSampleRate, (vc::Register) r);
+    leadScratch.setSize (3, chunk, false, true, false);
+    voiceScratch.setSize (vc::numVoices, chunk, false, true, false);
     delayLine.setSize (2, vc::maxLatencySamples + 1, false, true, false);
     delayLine.clear();
     delayWrite = 0;
-    phase.fill (0.0);
-    gain.fill (0.0);
     held.fill (false);
-    voiceNote.fill (-1);
+    for (auto& g : gains)
+        for (auto* s : { &g.mainL, &g.mainR, &g.aux })
+            s->reset (newSampleRate, 0.02);
+    leadGain.reset (newSampleRate, 0.02);
+    snapGains = true;
     updateBusInfo();
 
     // La latencia inicial se aplica aquí (fuera del audio): es el valor que el host leerá tras preparar.
-    const int initial = requestedLatency();
-    appliedLatency = initial;
-    setLatencySamples (initial);
-    telemetry.latencyApplied = initial;
-    telemetry.latencyRequested = initial;
+    const auto s = requestedSetup();
+    appliedRegister = currentRegister = s.reg;
+    appliedAlign = s.align;
+    appliedLatency = latencyOf (s);
+    setLatencySamples (appliedLatency);
+    telemetry.latencyApplied = appliedLatency.load();
     telemetry.latencyPending = false;
 }
 
 bool VocalChiefProcessor::applyPendingLatency()
 {
-    const int wanted = requestedLatency();
-    telemetry.latencyRequested = wanted;
-    if (wanted == appliedLatency.load())
+    const auto s = requestedSetup();
+    if (s.reg == appliedRegister.load() && s.align == appliedAlign.load())
     {
         telemetry.latencyPending = false;
         return false;
@@ -126,66 +171,63 @@ bool VocalChiefProcessor::applyPendingLatency()
         telemetry.latencyPending = true;
         return false;
     }
-    appliedLatency = wanted;
-    setLatencySamples (wanted);               // hilo de mensajes: el aviso al host nunca sale del audio (lección de apeSCape)
-    telemetry.latencyApplied = wanted;
+    appliedRegister = s.reg;
+    appliedAlign = s.align;
+    appliedLatency = latencyOf (s);
+    setLatencySamples (appliedLatency);       // hilo de mensajes: el aviso al host nunca sale del audio (lección de apeSCape)
+    telemetry.latencyApplied = appliedLatency.load();
     telemetry.latencyPending = false;
     return true;
 }
 
-void VocalChiefProcessor::assignVoiceNotes (const juce::MidiBuffer& midi)
+void VocalChiefProcessor::handleMidi (const juce::MidiMessage& m)
 {
-    for (const auto meta : midi)
+    const int ch = juce::jlimit (1, 16, m.getChannel());
+    if (m.isNoteOn())
     {
-        const auto m = meta.getMessage();
-        const int ch = juce::jlimit (1, 16, m.getChannel());
-        if (m.isNoteOn())
-        {
-            held[(size_t) ((ch - 1) * 128 + m.getNoteNumber())] = true;
-            telemetry.midiNoteOns.fetch_add (1);
-            telemetry.lastNote = m.getNoteNumber();
-            telemetry.lastChannel = ch;
-        }
-        else if (m.isNoteOff())
-            held[(size_t) ((ch - 1) * 128 + m.getNoteNumber())] = false;
-        else if (m.isAllNotesOff() || m.isAllSoundOff())
-            held.fill (false);
+        held[(size_t) ((ch - 1) * 128 + m.getNoteNumber())] = true;
+        telemetry.midiNoteOns.fetch_add (1);
+        telemetry.lastNote = m.getNoteNumber();
+        telemetry.lastChannel = ch;
     }
+    else if (m.isNoteOff())
+        held[(size_t) ((ch - 1) * 128 + m.getNoteNumber())] = false;
+    else if (m.isAllNotesOff() || m.isAllSoundOff())
+        held.fill (false);
+}
 
-    voiceNote.fill (-1);
+void VocalChiefProcessor::assignVoiceNotes()
+{
+    std::array<int, vc::numVoices> note;
+    note.fill (-1);
     if (midiModeParam->load() < 0.5f)
     {
         // Canales 1-4 → H1-H4: la nota más aguda pulsada en cada canal.
         for (int v = 0; v < vc::numVoices; ++v)
             for (int n = 127; n >= 0; --n)
-                if (held[(size_t) (v * 128 + n)]) { voiceNote[(size_t) v] = n; break; }
+                if (held[(size_t) (v * 128 + n)]) { note[(size_t) v] = n; break; }
     }
     else
     {
-        // Un canal (cualquiera) por altura: la más aguda → H1, la siguiente → H2...
-        int v = 0;
-        for (int n = 127; n >= 0 && v < vc::numVoices; --n)
+        // Un canal (cualquiera) por altura: la más aguda a la primera voz en modo MIDI, la siguiente a la segunda...
+        int n = 127;
+        for (int v = 0; v < vc::numVoices; ++v)
         {
-            bool any = false;
-            for (int ch = 0; ch < 16 && ! any; ++ch)
-                any = held[(size_t) (ch * 128 + n)];
-            if (any)
-                voiceNote[(size_t) v++] = n;
+            if (juce::roundToInt (voiceParams[(size_t) v].mode->load()) != (int) vc::VoiceMode::Midi)
+                continue;
+            for (; n >= 0 && note[(size_t) v] < 0; --n)
+                for (int ch = 0; ch < 16; ++ch)
+                    if (held[(size_t) (ch * 128 + n)]) { note[(size_t) v] = n; break; }
         }
     }
+    auto& engine = engines[(size_t) currentRegister];
     for (int v = 0; v < vc::numVoices; ++v)
-        telemetry.voiceNote[v] = voiceNote[(size_t) v];
+        engine.setMidiNote (v, note[(size_t) v]);
 }
 
-void VocalChiefProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void VocalChiefProcessor::readTransport()
 {
-    juce::ScopedNoDenormals noDenormals;
-    const int numSamples = buffer.getNumSamples();
-    telemetry.blocks.fetch_add (1);
-    if (numSamples > telemetry.maxBlockSeen.load())
-        telemetry.maxBlockSeen = numSamples;
-
-    // Transporte (los campos pueden faltar: se conserva lo último válido).
+    // Los campos pueden faltar: se conserva lo último válido.
     bool playing = false;
     if (auto* head = getPlayHead())
         if (auto pos = head->getPosition())
@@ -197,168 +239,210 @@ void VocalChiefProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         }
     telemetry.playing = playing;
     telemetry.nonRealtime = isNonRealtime();
-    telemetry.latencyPending = requestedLatency() != appliedLatency.load();
+}
 
-    assignVoiceNotes (midi);
-
-    // 1. Entradas antes de escribir nada (los buffers de entrada y salida comparten canales).
-    auto mainIn = getBusBuffer (buffer, true, 0);
-    if (leadScratch.getNumSamples() < numSamples)
+void VocalChiefProcessor::readParameters()
+{
+    const auto wanted = requestedSetup();
+    telemetry.latencyPending = wanted.reg != appliedRegister.load() || wanted.align != appliedAlign.load();
+    const int reg = appliedRegister.load();
+    if (reg != currentRegister)
     {
-        // Bloque mayor que el reservado: no se reserva en el audio. Se deja pasar en silencio y se marca.
-        buffer.clear();
-        return;
+        currentRegister = reg;
+        engines[(size_t) reg].reset();
     }
-    auto* lead = leadScratch.getWritePointer (0);
-    const int inCh = mainIn.getNumChannels();
-    if (inCh > 0)
-    {
-        juce::FloatVectorOperations::copy (lead, mainIn.getReadPointer (0), numSamples);
-        if (inCh > 1)
-        {
-            juce::FloatVectorOperations::add (lead, mainIn.getReadPointer (1), numSamples);
-            juce::FloatVectorOperations::multiply (lead, 0.5f, numSamples);
-        }
-    }
-    else
-        juce::FloatVectorOperations::clear (lead, numSamples);
 
-    float leadSum = 0.0f;
-    for (int i = 0; i < numSamples; ++i)
-        leadSum += lead[i] * lead[i];
-    telemetry.leadRms = numSamples > 0 ? std::sqrt (leadSum / (float) numSamples) : 0.0f;
+    auto& engine = engines[(size_t) currentRegister];
+    engine.setGate (juce::Decibels::decibelsToGain (gateParam->load()));
+    engine.setUnvoicedGain (consonantsParam->load() * 0.01f);
+    engine.setGlide (glideParam->load());
+    const int key = juce::roundToInt (keyParam->load());
+    engine.setScale (scaleParam->load() < 0.5f ? vc::harmony::Scale::major (key) : vc::harmony::Scale::naturalMinor (key));
 
-    if (getBusCount (true) > 1 && getChannelCountOfBus (true, 1) > 0)
-    {
-        auto sc = getBusBuffer (buffer, true, 1);
-        float s = 0.0f;
-        for (int c = 0; c < sc.getNumChannels(); ++c)
-            for (int i = 0; i < numSamples; ++i)
-                s += sc.getSample (c, i) * sc.getSample (c, i);
-        telemetry.sidechainRms = std::sqrt (s / (float) std::max (1, numSamples * sc.getNumChannels()));
-    }
-    else
-        telemetry.sidechainRms = 0.0f;
-
-    // 2. Salidas.
     const bool wantStems = outputModeParam->load() > 0.5f;
     const bool stems = wantStems && auxActive > 0;
     telemetry.stemsActive = stems;
     telemetry.stemsFallback = wantStems && ! stems;      // STEMS pedido pero el host no conectó H1-H4: MIX y aviso
-
-    for (int b = 0; b < getBusCount (false); ++b)
-        getBusBuffer (buffer, false, b).clear();
-    auto mainOut = getBusBuffer (buffer, false, 0);
-
-    // Lead retrasada la latencia declarada (dry alineado).
-    const int latency = appliedLatency.load();
-    const int dlSize = delayLine.getNumSamples();
-    auto* dl = delayLine.getWritePointer (0);
-    for (int i = 0; i < numSamples; ++i)
-    {
-        dl[delayWrite] = lead[i];
-        int r = delayWrite - latency;
-        if (r < 0) r += dlSize;
-        const float dry = dl[r];
-        mainOut.setSample (0, i, dry);
-        mainOut.setSample (1, i, dry);
-        if (++delayWrite >= dlSize) delayWrite = 0;
-    }
-
-    // Tonos de prueba: Hn suena en su nota MIDI; rampa de 5 ms para no hacer clic.
-    const bool tones = tonesParam->load() > 0.5f;
-    const double ramp = 1.0 / (0.005 * sampleRate);
+    int onMain = 0;
+    auto aim = [this] (Smooth& s, float target) {
+        if (snapGains) s.setCurrentAndTargetValue (target);
+        else           s.setTargetValue (target);
+    };
     for (int v = 0; v < vc::numVoices; ++v)
     {
-        const int note = voiceNote[(size_t) v];
-        const double target = (tones && note >= 0) ? 1.0 : 0.0;
-        if (note < 0 && gain[(size_t) v] <= 0.0)
-            continue;
-        const double freq = note >= 0 ? 440.0 * std::pow (2.0, (note - 69) / 12.0) : 0.0;
-        const double inc = freq / sampleRate;
-
-        float* outL;
-        float* outR;
-        float panL = 1.0f, panR = 1.0f;
-        if (stems)
-        {
-            if (v + 1 >= getBusCount (false) || getChannelCountOfBus (false, v + 1) == 0)
-            {
-                phase[(size_t) v] = 0.0; gain[(size_t) v] = 0.0;
-                continue;                                   // ese bus no está conectado
-            }
-            auto aux = getBusBuffer (buffer, false, v + 1);
-            outL = aux.getWritePointer (0);
-            outR = aux.getWritePointer (1);
-        }
-        else
-        {
-            outL = mainOut.getWritePointer (0);
-            outR = mainOut.getWritePointer (1);
-            const float p = (panPositions[v] + 1.0f) * 0.5f;          // ley de potencia constante
-            panL = std::cos (p * juce::MathConstants<float>::halfPi);
-            panR = std::sin (p * juce::MathConstants<float>::halfPi);
-        }
-
-        double ph = phase[(size_t) v], g = gain[(size_t) v];
-        for (int i = 0; i < numSamples; ++i)
-        {
-            g += juce::jlimit (-ramp, ramp, target - g);
-            const float s = (float) (std::sin (juce::MathConstants<double>::twoPi * ph) * g) * toneLevel;
-            outL[i] += s * panL;
-            outR[i] += s * panR;
-            ph += inc;
-            if (ph >= 1.0) ph -= 1.0;
-        }
-        phase[(size_t) v] = ph;
-        gain[(size_t) v] = g;
+        const auto& p = voiceParams[(size_t) v];
+        engine.setVoice (v, { (vc::VoiceMode) juce::roundToInt (p.mode->load()), juce::roundToInt (p.semitones->load()),
+                              juce::roundToInt (p.degrees->load()) + firstDegree });
+        const float level = gainOf (p.level->load());
+        // Una voz sale por su Hn solo si el host la ha conectado; si no, por la principal: nunca se pierde (KI-017).
+        const bool toAux = stems && v + 1 < getBusCount (false) && getChannelCountOfBus (false, v + 1) > 0;
+        const float angle = (p.pan->load() * 0.005f + 0.5f) * juce::MathConstants<float>::halfPi;   // potencia constante
+        auto& g = gains[(size_t) v];
+        aim (g.mainL, toAux ? 0.0f : level * std::cos (angle));
+        aim (g.mainR, toAux ? 0.0f : level * std::sin (angle));
+        aim (g.aux, toAux ? level : 0.0f);
+        if (stems && ! toAux && p.mode->load() > 0.5f)
+            onMain |= 1 << v;
     }
+    telemetry.voicesOnMain = onMain;
+    aim (leadGain, gainOf (leadLevelParam->load()));
+    snapGains = false;
+}
+
+void VocalChiefProcessor::copyLead (const juce::AudioBuffer<float>& mainIn, int pos, int n)
+{
+    using Ops = juce::FloatVectorOperations;
+    const int channels = mainIn.getNumChannels();
+    for (int c = 0; c < 2; ++c)
+    {
+        auto* d = leadScratch.getWritePointer (c);
+        if (channels > 0) Ops::copy (d, mainIn.getReadPointer (std::min (c, channels - 1), pos), n);
+        else              Ops::clear (d, n);
+    }
+    auto* mono = leadScratch.getWritePointer (2);
+    Ops::copy (mono, leadScratch.getReadPointer (0), n);
+    Ops::add (mono, leadScratch.getReadPointer (1), n);
+    Ops::multiply (mono, 0.5f, n);
+}
+
+void VocalChiefProcessor::writeLead (juce::AudioBuffer<float>& mainOut, int pos, int n, bool useLevel)
+{
+    const int latency = appliedLatency.load(), size = delayLine.getNumSamples();
+    auto* outL = mainOut.getWritePointer (0, pos);
+    auto* outR = mainOut.getWritePointer (1, pos);
+    auto* dl = delayLine.getWritePointer (0);
+    auto* dr = delayLine.getWritePointer (1);
+    const auto* inL = leadScratch.getReadPointer (0);
+    const auto* inR = leadScratch.getReadPointer (1);
+    for (int i = 0; i < n; ++i)
+    {
+        dl[delayWrite] = inL[i];
+        dr[delayWrite] = inR[i];
+        int r = delayWrite - latency;
+        if (r < 0) r += size;
+        const float g = useLevel ? leadGain.getNextValue() : 1.0f;
+        outL[i] = dl[r] * g;
+        outR[i] = dr[r] * g;
+        if (++delayWrite >= size) delayWrite = 0;
+    }
+}
+
+void VocalChiefProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int numSamples = buffer.getNumSamples();
+    telemetry.blocks.fetch_add (1);
+    if (numSamples > telemetry.maxBlockSeen.load())
+        telemetry.maxBlockSeen = numSamples;
+    readTransport();
+    readParameters();
+
+    // Sidechain: solo se mide (la fuente Auto llega en la Etapa 6). Antes de escribir, porque comparte canales con la salida.
+    double sc = 0.0;
+    if (getBusCount (true) > 1 && getChannelCountOfBus (true, 1) > 0 && numSamples > 0)
+    {
+        const auto bus = getBusBuffer (buffer, true, 1);
+        for (int c = 0; c < bus.getNumChannels(); ++c)
+            sc += juce::square ((double) bus.getRMSLevel (c, 0, numSamples)) / bus.getNumChannels();
+    }
+    telemetry.sidechainRms = (float) std::sqrt (sc);
+
+    const auto mainIn = getBusBuffer (buffer, true, 0);
+    auto mainOut = getBusBuffer (buffer, false, 0);
+    auto& engine = engines[(size_t) currentRegister];
+    double leadSum = 0.0;
+
+    // Se trocea en los eventos MIDI (a su muestra exacta) y cada `chunk` muestras.
+    auto event = midi.cbegin();
+    int pos = 0;
+    for (;;)
+    {
+        bool changed = pos == 0; // el modo de reparto puede haber cambiado
+        while (event != midi.cend() && ((*event).samplePosition <= pos || pos >= numSamples))
+        {
+            handleMidi ((*event).getMessage());
+            ++event;
+            changed = true;
+        }
+        if (changed)
+            assignVoiceNotes();
+        if (pos >= numSamples)
+            break;
+        int n = std::min (chunk, numSamples - pos);
+        if (event != midi.cend())
+            n = std::min (n, (*event).samplePosition - pos);
+
+        copyLead (mainIn, pos, n);
+        for (int b = 0; b < getBusCount (false); ++b)
+        {
+            auto bus = getBusBuffer (buffer, false, b);
+            for (int c = 0; c < bus.getNumChannels(); ++c)
+                bus.clear (c, pos, n);
+        }
+        const auto* mono = leadScratch.getReadPointer (2);
+        for (int i = 0; i < n; ++i)
+            leadSum += (double) mono[i] * mono[i];
+
+        float* voices[vc::numVoices];
+        for (int v = 0; v < vc::numVoices; ++v)
+            voices[v] = voiceScratch.getWritePointer (v);
+        engine.process (mono, voices, n);
+        writeLead (mainOut, pos, n, true);
+
+        for (int v = 0; v < vc::numVoices; ++v)
+        {
+            auto& g = gains[(size_t) v];
+            auto* outL = mainOut.getWritePointer (0, pos);
+            auto* outR = mainOut.getWritePointer (1, pos);
+            for (int i = 0; i < n; ++i)
+            {
+                outL[i] += voices[v][i] * g.mainL.getNextValue();
+                outR[i] += voices[v][i] * g.mainR.getNextValue();
+            }
+            if (v + 1 < getBusCount (false) && getChannelCountOfBus (false, v + 1) > 1)
+            {
+                auto aux = getBusBuffer (buffer, false, v + 1);
+                auto* auxL = aux.getWritePointer (0, pos);
+                auto* auxR = aux.getWritePointer (1, pos);
+                for (int i = 0; i < n; ++i)
+                    auxL[i] = auxR[i] = voices[v][i] * g.aux.getNextValue();
+            }
+        }
+        pos += n;
+    }
+
+    telemetry.leadRms = numSamples > 0 ? (float) std::sqrt (leadSum / numSamples) : 0.0f;
+    telemetry.leadState = (int) engine.state();
+    telemetry.leadNote = engine.leadNote();
+    telemetry.leadF0 = engine.pitch().voiced ? engine.pitch().f0 : 0.0f;
+    telemetry.leadClarity = engine.pitch().clarity;
+    for (int v = 0; v < vc::numVoices; ++v)
+        telemetry.voiceNote[v] = engine.voiceNote (v);
 }
 
 void VocalChiefProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     // El bypass respeta la latencia declarada (fallo encontrado en apeSCape): la lead sale con el mismo retraso.
-    const int numSamples = buffer.getNumSamples();
-    auto mainIn = getBusBuffer (buffer, true, 0);
-    if (leadScratch.getNumSamples() < numSamples)
-    {
-        buffer.clear();
-        return;
-    }
-    auto* lead = leadScratch.getWritePointer (0);
-    if (mainIn.getNumChannels() > 0)
-    {
-        juce::FloatVectorOperations::copy (lead, mainIn.getReadPointer (0), numSamples);
-        if (mainIn.getNumChannels() > 1)
-        {
-            juce::FloatVectorOperations::add (lead, mainIn.getReadPointer (1), numSamples);
-            juce::FloatVectorOperations::multiply (lead, 0.5f, numSamples);
-        }
-    }
-    else
-        juce::FloatVectorOperations::clear (lead, numSamples);
-
-    for (int b = 0; b < getBusCount (false); ++b)
-        getBusBuffer (buffer, false, b).clear();
+    const auto mainIn = getBusBuffer (buffer, true, 0);
     auto mainOut = getBusBuffer (buffer, false, 0);
-    const int latency = appliedLatency.load();
-    const int dlSize = delayLine.getNumSamples();
-    auto* dl = delayLine.getWritePointer (0);
-    for (int i = 0; i < numSamples; ++i)
+    for (int pos = 0; pos < buffer.getNumSamples(); pos += chunk)
     {
-        dl[delayWrite] = lead[i];
-        int r = delayWrite - latency;
-        if (r < 0) r += dlSize;
-        mainOut.setSample (0, i, dl[r]);
-        mainOut.setSample (1, i, dl[r]);
-        if (++delayWrite >= dlSize) delayWrite = 0;
+        const int n = std::min (chunk, buffer.getNumSamples() - pos);
+        copyLead (mainIn, pos, n);
+        for (int b = 0; b < getBusCount (false); ++b)
+        {
+            auto bus = getBusBuffer (buffer, false, b);
+            for (int c = 0; c < bus.getNumChannels(); ++c)
+                bus.clear (c, pos, n);
+        }
+        writeLead (mainOut, pos, n, false);
     }
 }
 
 void VocalChiefProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto tree = state.copyState();
-    tree.setProperty ("stateVersion", 1, nullptr);
+    tree.setProperty ("stateVersion", 2, nullptr);
     if (auto xml = tree.createXml())
         copyXmlToBinary (*xml, dest);
 }

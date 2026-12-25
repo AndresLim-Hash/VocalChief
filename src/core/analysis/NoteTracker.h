@@ -43,11 +43,14 @@ public:
         unvoiced = 0;
         centreValue = 0.0f;
         extent = 0.0f;
+        isSettled = false;
     }
 
     /** Nota MIDI decidida (-1 = ninguna) y centro de afinación en semitonos fraccionarios. */
     int note() const noexcept { return current; }
     float centre() const noexcept { return centreValue; }
+    /** false mientras la altura se mueve (portamento, ataque) o no hay voz. */
+    bool settled() const noexcept { return isSettled; }
 
     void push (const PitchFrame& f) noexcept
     {
@@ -56,6 +59,7 @@ public:
             if (++unvoiced >= releaseFrames)
                 current = -1;
             filled = 0;
+            isSettled = false;
             return;
         }
         unvoiced = 0;
@@ -70,9 +74,8 @@ public:
         std::nth_element (scratch.begin(), scratch.begin() + k / 2, scratch.begin() + k);
         const float median = scratch[(size_t) (k / 2)];
         const auto [lo, hi] = std::minmax_element (scratch.begin(), scratch.begin() + k);
-        const bool settled = *hi - *lo <= params.maxSpread;
-
-        if (! settled)
+        isSettled = *hi - *lo <= params.maxSpread;
+        if (! isSettled)
             return; // la voz se está moviendo (portamento, ataque): se mantiene la nota anterior
         if (current < 0)
         {
@@ -99,6 +102,7 @@ private:
     Params params;
     std::array<float, 64> history {}, scratch {};
     int k = 10, releaseFrames = 24, filled = 0, pos = 0, unvoiced = 0, current = -1;
+    bool isSettled = false;
     float alpha = 0.03f, centreValue = 0.0f, extent = 0.0f, extentDecay = 0.99f;
 };
 }

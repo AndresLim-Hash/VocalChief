@@ -78,6 +78,8 @@ public:
         narrowing = narrow;
     }
     const PitchTracker& pitch() const noexcept { return tracker; }
+    int samplesUntilFrame() const noexcept { return tracker.samplesUntilFrame(); }
+    void setGate (float rmsLinear) noexcept { tracker.setGate (rmsLinear); }
 
     void setVoice (int v, bool active, float semitones, float unvoicedGain = 0.25f) noexcept
     {

@@ -1,8 +1,9 @@
-// VocalChief: procesador. Etapa 4, PoC-9 (esqueleto de host).
-// Comprueba en el DAW real los riesgos R1-R3 de la Etapa 1: MIDI hacia un efecto, sidechain, salidas auxiliares H1-H4 y
-// latencia declarada (cambio solo con el transporte parado, bypass compensado). No hay todavía análisis ni armonía:
-// cada voz Hn suena como un tono de prueba en la nota MIDI que le corresponde.
+// VocalChief: procesador. Etapa 5: modo LIVE con el motor del núcleo (tono, notas y cuatro voces PSOLA).
+// La lead pasa intacta. Las armonías salen por la principal (MIX) o por H1-H4 (STEMS). La tesitura y la alineación de la
+// lead cambian la latencia, así que solo se aplican con el transporte parado (D-025).
 #pragma once
+
+#include "../core/engine/LiveEngine.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
@@ -10,20 +11,23 @@
 
 namespace vc
 {
-inline constexpr int numVoices = 4;
-inline constexpr int maxLatencySamples = 4096;          // mayor latencia de prueba seleccionable
+inline constexpr int numVoices = LiveEngine::numVoices;
+inline constexpr int maxLatencySamples = 4096;
 
 /** Lo que el audio cuenta a la interfaz y a las pruebas. Solo escrituras atómicas desde el hilo de audio. */
 struct Telemetry
 {
     std::atomic<int> midiNoteOns { 0 }, lastNote { -1 }, lastChannel { 0 };
     std::atomic<int> voiceNote[numVoices] { { -1 }, { -1 }, { -1 }, { -1 } };
+    std::atomic<int> leadState { 0 }, leadNote { -1 };
+    std::atomic<float> leadF0 { 0.0f }, leadClarity { 0.0f };
     std::atomic<float> leadRms { 0.0f }, sidechainRms { 0.0f };
     std::atomic<int> mainInChannels { 0 }, sidechainChannels { 0 }, activeAuxOutputs { 0 };
+    std::atomic<int> voicesOnMain { 0 };                 // máscara: voces que en STEMS salen por la principal
     std::atomic<bool> stemsActive { false }, stemsFallback { false };
     std::atomic<bool> hasTransport { false }, playing { false }, nonRealtime { false };
     std::atomic<double> ppq { 0.0 }, bpm { 0.0 };
-    std::atomic<int> maxBlockSeen { 0 }, latencyRequested { 0 }, latencyApplied { 0 };
+    std::atomic<int> maxBlockSeen { 0 }, latencyApplied { 0 };
     std::atomic<bool> latencyPending { false };
     std::atomic<long long> blocks { 0 };
 };
@@ -60,37 +64,52 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
-    /** Aplica la latencia pedida si el transporte está parado (D-025). Lo llama el temporizador en el hilo de mensajes;
+    /** Aplica la tesitura y la latencia pedidas si el transporte está parado (D-025). Lo llama el temporizador en el hilo de mensajes;
         las pruebas lo llaman directamente. Devuelve true si la ha cambiado. */
     bool applyPendingLatency();
 
     juce::AudioProcessorValueTreeState state;
     vc::Telemetry telemetry;
 
-    static constexpr int latencyChoices[] = { 0, 480, 1024, 2048, 4096 };
+    static constexpr int firstDegree = -9;               // índice 0 del parámetro de grados
 
 private:
     void timerCallback() override { applyPendingLatency(); }
+    struct Setup { int reg = 1; bool align = false; };
+    Setup requestedSetup() const;
+    int latencyOf (const Setup& s) const { return s.align ? engines[(size_t) s.reg].latencySamples() : 0; }
     void updateBusInfo();
-    void assignVoiceNotes (const juce::MidiBuffer&);
-    int requestedLatency() const;
+    void readTransport();
+    void readParameters();
+    void handleMidi (const juce::MidiMessage&);
+    void assignVoiceNotes();
+    void copyLead (const juce::AudioBuffer<float>& mainIn, int pos, int n);
+    void writeLead (juce::AudioBuffer<float>& mainOut, int pos, int n, bool useLevel);
 
-    // Línea de retardo de la lead (latencia declarada), reservada en prepareToPlay.
-    juce::AudioBuffer<float> delayLine;
+    static constexpr int chunk = 512;                    // trozo interno: admite bloques del host de cualquier tamaño
+
+    std::array<vc::LiveEngine, 3> engines;               // uno por tesitura, todos preparados: cambiar no reserva memoria
+    std::atomic<int> appliedRegister { 1 }, appliedLatency { 0 };
+    std::atomic<bool> appliedAlign { false };
+    int currentRegister = 1;                             // solo hilo de audio
+
+    juce::AudioBuffer<float> delayLine;                  // lead estéreo, para alinearla con las armonías
     int delayWrite = 0;
-    std::atomic<int> appliedLatency { 0 };
+    juce::AudioBuffer<float> leadScratch, voiceScratch;  // 0-1 lead estéreo, 2 mono; una pista por voz
 
-    juce::AudioBuffer<float> leadScratch;              // copia de la entrada antes de escribir en el mismo buffer
-    std::array<bool, 128 * 16> held {};                // nota × canal pulsada
-    std::array<int, vc::numVoices> voiceNote {};      // -1 = sin nota
-    std::array<double, vc::numVoices> phase {}, gain {};
-    double sampleRate = 48000.0;
+    std::array<bool, 128 * 16> held {};                  // nota × canal pulsada
+    using Smooth = juce::SmoothedValue<float>;
+    struct VoiceGains { Smooth mainL, mainR, aux; };
+    std::array<VoiceGains, vc::numVoices> gains;
+    Smooth leadGain;
+    bool snapGains = true;
     int auxActive = 0;
 
-    std::atomic<float>* outputModeParam = nullptr;   // 0 MIX, 1 STEMS
-    std::atomic<float>* midiModeParam = nullptr;     // 0 canales 1-4, 1 un canal por altura
-    std::atomic<float>* latencyParam = nullptr;      // índice en latencyChoices
-    std::atomic<float>* tonesParam = nullptr;        // tonos de prueba encendidos
+    struct VoiceParams { std::atomic<float>*mode, *semitones, *degrees, *level, *pan; };
+    std::array<VoiceParams, vc::numVoices> voiceParams {};
+    std::atomic<float>*outputModeParam = nullptr, *midiModeParam = nullptr, *registerParam = nullptr, *alignParam = nullptr,
+        *leadLevelParam = nullptr, *gateParam = nullptr, *consonantsParam = nullptr, *glideParam = nullptr, *keyParam = nullptr,
+        *scaleParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefProcessor)
 };

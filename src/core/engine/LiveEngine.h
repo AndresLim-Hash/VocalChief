@@ -1,0 +1,222 @@
+// Etapa 5: motor LIVE. Une detector de F0, notas, modo de cada voz y transposición PSOLA (un análisis, cuatro voces).
+// Sin JUCE y sin reservas fuera de prepare(). El resultado no depende de cómo trocee el host los bloques: todas las
+// decisiones se toman al completar una trama de análisis (cada 2,5 ms) o cuando cambian las notas MIDI.
+#pragma once
+
+#include "../analysis/NoteTracker.h"
+#include "../harmony/VoiceModes.h"
+#include "../voice/PsolaShifter.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace vc
+{
+enum class VoiceMode
+{
+    Off,
+    Fixed,    // semitonos constantes
+    Diatonic, // grados de la tonalidad
+    Midi      // nota absoluta recibida por MIDI
+};
+
+/** Lo que hace la voz principal en este momento. */
+enum class LeadState
+{
+    Silence,    // por debajo de la puerta
+    Unvoiced,   // hay sonido sin altura: consonantes, respiración
+    Transition, // hay altura, pero se mueve o aún no hay nota
+    Note        // nota estable
+};
+
+struct VoiceSetup
+{
+    VoiceMode mode = VoiceMode::Off;
+    int semitones = 0; // Fixed
+    int degrees = 0;   // Diatonic: 2 = 3ª arriba, -7 = 8ª abajo
+
+    bool operator== (const VoiceSetup&) const = default;
+};
+
+class LiveEngine
+{
+public:
+    static constexpr int numVoices = PsolaShifter::maxVoices;
+    static constexpr int highestNote = 84; // C6 (D-052)
+
+    void prepare (double sampleRate, Register reg)
+    {
+        shifter.prepare (sampleRate, reg);
+        sr = sampleRate;
+        notes.prepare (sr / shifter.pitch().hopSize());
+        envStep = (float) (1.0 / (0.010 * sr));
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        shifter.reset();
+        notes.reset();
+        lead = -1;
+        leadState = LeadState::Silence;
+        for (auto& v : voices)
+        {
+            const auto setup = v.setup;
+            v = {};
+            v.setup = setup;
+        }
+    }
+
+    int latencySamples() const noexcept { return shifter.latencySamples(); }
+
+    void setGate (float rmsLinear) noexcept
+    {
+        gate = rmsLinear;
+        shifter.setGate (rmsLinear);
+    }
+    void setScale (const harmony::Scale& s) noexcept { scale = s; }
+    void setGlide (float ms) noexcept { glideMs = ms; }
+    void setUnvoicedGain (float g) noexcept { unvoicedGain = g; }
+    void setVoice (int v, const VoiceSetup& s) noexcept { voices[(size_t) v].setup = s; }
+
+    /** Nota MIDI de cada voz (-1 = ninguna). Vale desde la muestra siguiente. */
+    void setMidiNote (int v, int note) noexcept
+    {
+        auto& vo = voices[(size_t) v];
+        if (vo.midi != note)
+        {
+            vo.midi = note;
+            retarget = true;
+        }
+    }
+
+    /** `in` y `out[v]` no pueden ser el mismo buffer. */
+    void process (const float* in, float* const* out, int numSamples) noexcept
+    {
+        if (retarget)
+            updateTargets (0.0f);
+        int i = 0;
+        while (i < numSamples)
+        {
+            const int left = shifter.samplesUntilFrame();
+            const int n = std::min (numSamples - i, left);
+            float* o[numVoices];
+            for (int v = 0; v < numVoices; ++v)
+                o[v] = out[v] + i;
+            shifter.process (in + i, o, n);
+            for (int v = 0; v < numVoices; ++v)
+                applyEnvelope (voices[(size_t) v], o[v], n);
+            if (n == left)
+                onFrame();
+            i += n;
+        }
+    }
+
+    //--- Para la interfaz y las pruebas.
+    LeadState state() const noexcept { return leadState; }
+    int leadNote() const noexcept { return leadState == LeadState::Silence ? -1 : lead; }
+    const PitchFrame& pitch() const noexcept { return shifter.pitch().frame(); }
+    /** Nota que canta la voz v (-1 = callada). */
+    int voiceNote (int v) const noexcept
+    {
+        const auto& vo = voices[(size_t) v];
+        return vo.on && leadNote() >= 0 ? lead + (int) std::lround (vo.target) : -1;
+    }
+
+private:
+    struct VoiceState
+    {
+        VoiceSetup setup;
+        int midi = -1;
+        bool on = false;       // tiene una nota que cantar
+        float target = 0.0f;   // semitonos respecto a la lead
+        float current = 0.0f;  // tras el glide
+        float env = 0.0f;
+    };
+
+    void applyEnvelope (VoiceState& v, float* o, int n) noexcept
+    {
+        const float goal = v.on ? 1.0f : 0.0f;
+        if (v.env == goal)
+        {
+            if (goal == 0.0f)
+                std::fill (o, o + n, 0.0f);
+            return;
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            v.env += std::clamp (goal - v.env, -envStep, envStep);
+            o[i] *= v.env;
+        }
+    }
+
+    void onFrame() noexcept
+    {
+        const auto& f = shifter.pitch().frame();
+        notes.push (f);
+        if (f.voiced && f.f0 > 0.0f)
+        {
+            // Al empezar una frase la nota decidida tarda unos 25 ms: mientras, vale la altura redondeada.
+            lead = notes.note() >= 0 ? notes.note() : (int) std::lround (69.0f + 12.0f * std::log2 (f.f0 / 440.0f));
+            leadState = notes.note() >= 0 && notes.settled() ? LeadState::Note : LeadState::Transition;
+        }
+        else
+            leadState = f.rms >= gate ? LeadState::Unvoiced : LeadState::Silence;
+        updateTargets ((float) (1000.0 * shifter.pitch().hopSize() / sr));
+    }
+
+    void updateTargets (float elapsedMs) noexcept
+    {
+        retarget = false;
+        for (int i = 0; i < numVoices; ++i)
+        {
+            auto& v = voices[(size_t) i];
+            const bool was = v.on;
+            switch (v.setup.mode)
+            {
+                case VoiceMode::Off:
+                    v.on = false;
+                    break;
+                case VoiceMode::Fixed:
+                    v.on = true;
+                    v.target = (float) v.setup.semitones;
+                    break;
+                case VoiceMode::Diatonic:
+                    v.on = lead >= 0;
+                    if (v.on)
+                        v.target = (float) (harmony::diatonic (lead, v.setup.degrees, scale) - lead);
+                    break;
+                case VoiceMode::Midi:
+                    v.on = lead >= 0 && v.midi >= 0;
+                    if (v.on)
+                        v.target = (float) (v.midi - lead);
+                    break;
+            }
+            if (v.on && lead >= 0)
+                while (lead + v.target > (float) highestNote)
+                    v.target -= 12.0f;
+
+            // Glide: recorre la distancia en `glideMs`. Si la voz entra desde el silencio, empieza ya en su nota.
+            if ((v.on && ! was && v.env <= 0.0f) || glideMs <= 0.0f)
+                v.current = v.target;
+            else if (v.on)
+            {
+                const float d = v.target - v.current;
+                v.current = std::abs (d) < 0.02f ? v.target : v.current + d * std::min (1.0f, 3.0f * elapsedMs / glideMs);
+            }
+            shifter.setVoice (i, v.on || v.env > 0.0f, v.current, unvoicedGain);
+        }
+    }
+
+    PsolaShifter shifter;
+    NoteTracker notes;
+    harmony::Scale scale = harmony::Scale::major (0);
+    std::array<VoiceState, numVoices> voices {};
+    double sr = 48000.0;
+    float envStep = 0.002f, gate = 0.003f, glideMs = 30.0f, unvoicedGain = 0.25f;
+    int lead = -1;
+    LeadState leadState = LeadState::Silence;
+    bool retarget = false;
+};
+}
