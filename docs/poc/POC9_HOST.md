@@ -25,12 +25,12 @@ Instalación: copia `build\VocalChief_artefacts\Release\VST3\VocalChief.vst3` en
 
 | # | Prueba | Cómo | Esperado | Resultado |
 |---|---|---|---|---|
-| A1 | Carga | Pon VocalChief en una pista de audio con voz | Se abre la ventana de diagnóstico y el formato aparece como VST3 | |
-| A2 | MIDI hacia el efecto | Crea una pista MIDI, "MIDI To" → la pista de audio → VocalChief. Toca un acorde | "Notas recibidas" sube; suenan tonos en H1–H4 | |
+| A1 | Carga | Pon VocalChief en una pista de audio con voz | Se abre la ventana de diagnóstico y el formato aparece como VST3 | ✅ Carga como VST3 a 48 kHz y bloque de 256; la lead llega en estéreo |
+| A2 | MIDI hacia el efecto | Crea una pista MIDI, "MIDI To" → la pista de audio → VocalChief. Toca un acorde | "Notas recibidas" sube; suenan tonos en H1–H4 | ✅ Pista MIDI → VocalChief: 32 notas recibidas. H1 suena; H2–H4 no se han comprobado una a una |
 | A3 | Canales 1–4 | Cuatro clips MIDI en los canales 1–4 (o un clip MPE) | Cada canal enciende su Hn | |
 | A4 | Un canal por altura | Prueba → MIDI directo = "Un canal por altura". Toca un acorde de 4 notas | H1 = la nota más aguda … H4 = la más grave | |
-| A5 | Sidechain | ¿Aparece un selector de sidechain en el dispositivo? Si aparece, envía otra pista | "Sidechain" muestra canales y nivel | |
-| A6 | Salidas H1–H4 | Salida = STEMS. En otra pista de audio, "Audio From" → la pista con VocalChief → ¿aparecen H1…H4? | Si aparecen, cada pista recibe su voz y la principal solo la lead. Si no aparecen, la ventana avisa del respaldo a MIX | |
+| A5 | Sidechain | ¿Aparece un selector de sidechain en el dispositivo? Si aparece, envía otra pista | "Sidechain" muestra canales y nivel | ✅ Aparece el selector. Con otra pista: 2 canales y señal a −25 dBFS |
+| A6 | Salidas H1–H4 | Salida = STEMS. En otra pista de audio, "Audio From" → la pista con VocalChief → ¿aparecen H1…H4? | Si aparecen, cada pista recibe su voz y la principal solo la lead. Si no aparecen, la ventana avisa del respaldo a MIX | ✅ H1–H4 aparecen en «Audio From». Con H1 elegida, la pista recibe el tono (−18 dB). **Live activa cada salida solo cuando una pista la usa** (0 de 4 → MIX con aviso; 1 de 4 → STEMS): KI-017 |
 | A7 | Latencia | Latencia = 2048 con el transporte en marcha | Aviso "Se aplicará al parar"; al parar cambia la latencia declarada | |
 | A8 | Compensación | Duplica la pista sin plugin y comprueba la fase o el clic contra la que tiene VocalChief a 2048 | Las dos alineadas (PDC) | |
 | A9 | Bypass | Desactiva el dispositivo con latencia 2048 | No hay salto de tiempo de la lead | |
@@ -44,4 +44,5 @@ Lo que salga de A2, A5 y A6 decide D-038/D-039. Si Ableton no expone las salidas
 - `VcHostTests`: **42 correctas, 0 fallos**.
 - Ventana de diagnóstico revisada con captura (`VcHostTests --snapshot <png>`).
 - **Limitación conocida del esqueleto:** un bloque más de 4 veces mayor que el anunciado en `prepareToPlay` sale en silencio, porque no se reserva memoria en el audio. El motor real (Etapa 5) troceará internamente.
-- **Pendiente:** la parte manual A1–A11 en Ableton Live 12.
+- **25-12-2026, Ableton Live 12:** A1, A2, A5 y A6 correctas, vistas en la pantalla del usuario. MIDI, sidechain y multisalida funcionan en VST3: D-038 y D-039 se mantienen y en Live no hace falta la alternativa de una instancia por voz.
+- **Pendiente:** A3, A4 y A7–A11.
