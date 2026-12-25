@@ -27,7 +27,7 @@ Primera versión funcional de VocalChief: recibe la voz, la analiza y canta hast
 ## 4. Problemas encontrados
 - **Causa probable del sonido «Regular»:** los granos de PSOLA no coincidían con los pulsos de la voz. Alinearlos mejora las voces que suben y empeora la afinación de las que bajan, así que solo se aplica al subir.
 - **La octava arriba sigue siendo el punto débil:** entre el 7 y el 10 % de las tramas se desvían más de 50 cents (antes, 12 %).
-- **La cola de latencia no se ha reducido.** 22 ajustes probados con 40 voces dan entre 112 y 124 ms en 1 de cada 10 notas, y los más rápidos doblan los tirones entre notas. Todo apunta a cómo llega el cantante a la nota.
+- **La cola de latencia no se ha reducido.** Más de 20 ajustes probados con 40 voces dan entre 112 y 124 ms en 1 de cada 10 notas, y los más rápidos doblan los tirones entre notas. Todo apunta a cómo llega el cantante a la nota.
 
 ## 5. Mediciones
 Voz real: 14 pistas de Vocadito y 8 de Dagstuhl, 10 s de cada una.
