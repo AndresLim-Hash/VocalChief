@@ -4,7 +4,15 @@
 - «Tonalidad de Live»: sigue la escala de Ableton a través del dispositivo MASTER LINK, en LIVE y en Pista. Desactivada por defecto.
 - Admite cualquier escala de 7 notas; las demás pasan a mayor o menor natural según su tercera.
 - Sin señal mantiene la última escala, que se guarda con el proyecto. Con la escala de Live apagada, manda la elegida a mano.
-- VcHostTests: 115 comprobaciones. Sin probar en Ableton.
+- «Acordes de Live» (modo LIVE): las voces diatónicas eligen con el acorde la especie de su intervalo (modo cromático de D-055). Desactivado por defecto; con la canción parada o sin acorde, manda la escala.
+- VcHostTests: 147 comprobaciones. Sin probar en Ableton.
+
+## [0.7.0] 27-12-2026: editor de notas en Pista (P3, D-081)
+- «Editar notas»: la voz cantada y cada armonía sobre un teclado. Mover, cortar, unir y silenciar notas; vibrato, volumen y timbre por nota; deshacer y rehacer.
+- Un retoque solo recalcula su frase. Sin retoques, el sonido es idéntico bit a bit al de la 0.6.1.
+- Los retoques se guardan en el proyecto. Las versiones 0.6.x los ignoran y los pierden si vuelven a guardarlo.
+- «Capturar de nuevo» pide confirmación si hay retoques.
+- VcHostTests: 128 comprobaciones, repartibles en procesos con `--part 0|1|2`. Sin probar aún en Ableton.
 
 ## [0.6.1] 27-12-2026: Pista probada en Ableton
 - La 0.6.0 se probó en Ableton Live 12.4.5: captura, bucles, exportar, cerrar y reabrir, deshacer y arrastrar un clip (`docs/poc/POC10_MODO_PISTA.md`).

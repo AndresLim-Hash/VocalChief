@@ -4,6 +4,7 @@
 // memoria en el audio, frecuencias de muestreo, CPU y estado.
 #include "../src/core/track/TrackRetuner.h"
 #include "../src/plugin/PluginProcessor.h"
+#include "../src/ui/PluginEditor.h"
 
 #include <atomic>
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <cstdlib>
 #include <new>
 #include <random>
+#include <vector>
 
 // --- Contador de reservas de memoria (solo se arma alrededor de processBlock).
 static std::atomic<bool> g_armed { false };
@@ -751,6 +753,157 @@ void testTrackState()
     q->setPlayHead (nullptr);
 }
 
+/** Editor de notas (P3): retoques, deshacer, guardado y recálculo por frases. */
+void testNoteEditing()
+{
+    using Track = vc::TrackMode;
+    const auto song = testSong();
+    const int all = (int) song.size();
+    const std::vector<float> none;
+    FakeHead head;
+    auto p = makeTrack (head);
+    p->track.arm();
+    playSong (*p, head, song, 0, all);
+    stopSong (*p, head);
+    p->track.waitUntilReady (20000);
+    auto listen = [&] { p->track.waitUntilReady (20000); auto b = playSong (*p, head, none, 0, all); stopSong (*p, head); return b; };
+    auto rmsAt = [] (const juce::AudioBuffer<float>& b, double t) { return rms (b.getReadPointer (0), (int) (t * sr), 14400); };
+    auto same = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, double from, double to) {
+        float d = 0.0f;
+        for (int i = (int) (from * sr); i < (int) (to * sr); ++i) d = std::max (d, std::abs (a.getSample (0, i) - b.getSample (0, i)));
+        return d;
+    };
+    const auto before = listen();
+    const auto score = p->track.score();
+    check (score != nullptr && p->track.notes()->size() == 2 && ! p->track.edited() && ! p->track.canUndo(), "Editor: parte de las dos notas detectadas, sin retoques");
+
+    // Mover una nota de H1: solo cambia su frase.
+    auto l = *p->track.notes();
+    l[1].voice[0].note = 65;
+    check (p->track.edit (l) && ! p->track.edit (l), "Editor: un cambio cuenta una vez");
+    const auto moved = listen();
+    check (std::abs (noteIn (moved, 2.0, 2.7) - 65.0f) < 0.15f, "Editor: la nota movida canta la nueva ("_u + juce::String (noteIn (moved, 2.0, 2.7), 2) + ")");
+    check (same (before, moved, 0.1, 1.6) == 0.0f, "Editor: las demás frases quedan idénticas"_u);
+    set (*p, "h1Semitones", 4.0f);
+    const auto third = listen();
+    check (std::abs (noteIn (third, 0.7, 1.4) - 61.0f) < 0.15f && std::abs (noteIn (third, 2.0, 2.7) - 65.0f) < 0.15f, "Editor: al cambiar el intervalo, la nota fijada a mano no se mueve");
+    set (*p, "h1Semitones", 7.0f);
+    listen();
+
+    // Deshacer y rehacer.
+    p->track.undo();
+    const auto undone = listen();
+    check (! p->track.edited() && std::abs (noteIn (undone, 2.0, 2.7) - 67.0f) < 0.15f && p->track.canRedo(), "Editor: deshacer vuelve a la propuesta");
+    check (std::abs (rmsAt (undone, 2.2) / rmsAt (before, 2.2) - 1.0f) < 0.05f, "Editor: rehacer solo una frase deja el mismo nivel");
+    p->track.redo();
+    check (p->track.edited() && std::abs (noteIn (listen(), 2.0, 2.7) - 65.0f) < 0.15f, "Editor: rehacer");
+
+    // Volumen, silencio y corrección de la nota cantada.
+    l = *p->track.notes();
+    l[0].voice[0].gain = -12.0f;
+    l[1].voice[0].mute = true;
+    p->track.edit (l);
+    const auto quiet = listen();
+    check (std::abs (juce::Decibels::gainToDecibels (rmsAt (quiet, 0.9) / rmsAt (before, 0.9)) + 12.0f) < 0.3f && rmsAt (quiet, 2.2) < 1.0e-5f, "Editor: volumen y silencio por nota");
+    check (maxStep (quiet) < 1.3f * maxStep (before), "Editor: el volumen entra sin clics");
+    l[0].voice[0] = {};
+    l[1].voice[0] = {};
+    l[0].sung.midi = 59;
+    l[0].corrected = true;
+    p->track.edit (l);
+    check (std::abs (noteIn (listen(), 0.7, 1.4) - 66.0f) < 0.15f, "Editor: corregir la nota cantada mueve su armonía"_u);
+
+    // Cortar una nota y mover solo la segunda mitad: pasa de una a otra sin salto.
+    l = score->automatic;
+    const int middle = (l[0].sung.first + l[0].sung.last) / 2;
+    check (Track::cut (l, *score, 0, middle) && l.size() == 3 && l[0].sung.last + 1 == l[1].sung.first && l[1].sung.midi == 57 && ! Track::cut (l, *score, 0, l[0].sung.first + 1),
+           "Editor: cortar da dos notas seguidas y no deja trozos ridículos"_u);
+    l[1].voice[0].note = 66;
+    p->track.edit (l);
+    const auto split = listen();
+    check (std::abs (noteIn (split, 0.6, 0.92) - 64.0f) < 0.15f && std::abs (noteIn (split, 1.08, 1.4) - 66.0f) < 0.15f && maxStep (split) < 1.4f * maxStep (before),
+           "Editor: cada mitad canta la suya, sin clics");
+    auto joined = l;
+    check (Track::join (joined, *score, 0, 1) && joined.size() == 2 && joined[0].sung.first == score->automatic[0].sung.first && joined[0].sung.last == score->automatic[0].sung.last
+               && ! Track::join (joined, *score, 1, 2), "Editor: unir devuelve la nota entera");
+
+    // Guardar y abrir: justo después de abrir y con todo calculado.
+    l[2].voice[0] = { 69, 0.5f, -3.0f, 2.0f, false };
+    p->track.edit (l);
+    listen();
+    juce::MemoryBlock saved, early, later;
+    p->getStateInformation (saved);
+    FakeHead head2;
+    auto q = makeTrack (head2);
+    q->setStateInformation (saved.getData(), (int) saved.getSize());
+    bool kept = true;
+    for (int i = 0; i < 60; ++i) // en cualquier momento de la carga, guardar no pierde los retoques
+    {
+        q->getStateInformation (early);
+        kept = kept && early.getSize() == saved.getSize();
+        juce::Thread::sleep (3);
+    }
+    q->track.waitUntilReady (20000);
+    const auto back = q->track.notes();
+    check (kept && back != nullptr && *back == *p->track.notes(), "Editor: el proyecto guarda los retoques y vuelven iguales");
+    const auto reopened = playSong (*q, head2, none, 0, all);
+    check (std::abs (noteIn (reopened, 2.0, 2.7) - 69.0f) < 0.2f && std::abs (noteIn (reopened, 1.08, 1.4) - 66.0f) < 0.15f, "Editor: al reabrir canta lo mismo");
+    p->track.clear();
+    p->track.recover();
+    p->track.waitUntilReady (20000);
+    check (*p->track.notes() == *back, "Editor: «Recuperar voz» devuelve también los retoques"_u);
+    q->track.edit (score->automatic);
+    q->setStateInformation (saved.getData(), (int) saved.getSize());
+    q->track.waitUntilReady (20000);
+    check (*q->track.notes() == *back, "Editor: volver a un estado con la misma voz recupera sus retoques");
+
+    // Datos dañados en la zona de los retoques: se usa la propuesta.
+    auto bad = saved;
+    for (size_t i = bad.getSize() - 200; i < bad.getSize(); ++i) bad[i] = '\xff';
+    q->setStateInformation (bad.getData(), (int) bad.getSize());
+    q->track.waitUntilReady (20000);
+    check (q->track.notes() != nullptr && ! q->track.notes()->empty(), "Editor: unos retoques dañados no rompen el proyecto"_u);
+    q->track.edit (l);
+    q->track.arm();
+    playSong (*q, head2, song, 0, all);
+    stopSong (*q, head2);
+    q->track.waitUntilReady (20000);
+    check (! q->track.edited() && ! q->track.canUndo() && q->track.notes()->size() == 2, "Editor: una captura nueva empieza sin retoques");
+
+    // Ratón en la ventana: arrastrar una nota dos semitonos y deshacer con el teclado.
+    {
+        NoteEditor ed (q->track, [] { return 0.0; }, [] { return false; });
+        ed.setSize (900, 540);
+        ed.setLayer (1);
+        ed.refresh();
+        auto find = [&] (int note) { // busca la nota pulsando en la vista: devuelve dónde está
+            for (int y = 60; y < 410; y += 5)
+                for (int x = 70; x < 850; x += 10)
+                {
+                    const juce::Point<float> at ((float) x, (float) y);
+                    auto source = juce::Desktop::getInstance().getMainMouseSource();
+                    const auto now = juce::Time::getCurrentTime();
+                    ed.mouseDown ({ source, at, juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, &ed, &ed, now, at, now, 1, false });
+                    const juce::Point<float> to (at.x, at.y - 30.0f);
+                    ed.mouseDrag ({ source, to, juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, &ed, &ed, now, at, now, 1, true });
+                    ed.mouseUp ({ source, to, juce::ModifierKeys(), 1, 0, 0, 0, 0, &ed, &ed, now, at, now, 1, true });
+                    if (q->track.edited()) return (*q->track.notes())[0].voice[0].note == note || (*q->track.notes())[1].voice[0].note == note + 3;
+                }
+            return false;
+        };
+        check (find (66), "Editor: arrastrar con el ratón mueve la nota dos semitonos"_u);
+        ed.keyPressed (juce::KeyPress ('Z', juce::ModifierKeys::commandModifier, 0));
+        check (! q->track.edited(), "Editor: Ctrl+Z la devuelve");
+        ed.select ({ 0, 1 });
+        ed.keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+        check ((*q->track.notes())[0].voice[0].note == 63 && (*q->track.notes())[1].voice[0].note == 66, "Editor: la flecha baja las notas elegidas");
+        ed.keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+        check (! q->track.edited(), "Editor: de vuelta en su sitio, la nota deja de estar fijada");
+    }
+    p->setPlayHead (nullptr);
+    q->setPlayHead (nullptr);
+}
+
 void testTrackFile()
 {
     // Archivo estéreo a 44,1 kHz colocado en el segundo 2 de una canción a 48 kHz.
@@ -799,6 +952,13 @@ void testTrackFile()
     p->getStateInformation (state);
     check (first < 60.0, "Canción de 4 min, 4 voces: lista en "_u + juce::String (first, 1) + " s; cambiar una voz, " + juce::String (again, 1) + " s; ocupa "
                              + juce::String ((double) state.getSize() / 1048576.0, 1) + " MB");
+    auto edits = *p->track.notes();
+    edits[edits.size() / 2].voice[0].note = 70;
+    t0 = juce::Time::getMillisecondCounterHiRes();
+    p->track.edit (edits);
+    p->track.waitUntilReady (120000);
+    const double touch = (juce::Time::getMillisecondCounterHiRes() - t0) * 0.001;
+    check (touch < 3.0, "Canción de 4 min: retocar una nota tarda "_u + juce::String (touch, 2) + " s");
     set (*p, "key", 5.0f);
     juce::Thread::sleep (600);
     p->setPlayHead (nullptr);
@@ -818,6 +978,52 @@ bool sendKey (masterlink::Receiver& r, int mode, int root, int mask)
     for (int v : { 1, 7, mode, root, mask }) m.writeIntBigEndian (v);
     text ("x");
     return r.handle (static_cast<const char*> (m.getData()), m.getDataSize());
+}
+
+/** Un acorde de MASTER LINK que vale desde el pulso 0. */
+void sendChord (masterlink::Receiver& r, int revision, int root, int mask)
+{
+    juce::MemoryOutputStream a, b;
+    auto text = [] (juce::MemoryOutputStream& m, const char* s) { m.writeString (s); while (m.getDataSize() % 4 != 0) m.writeByte (0); };
+    text (a, "/ml/pattern");
+    text (a, ",iiiiiiiiiis");
+    for (int v : { 1, 7, revision, 0, 1, 0, 0, mask, root, root }) a.writeIntBigEndian (v);
+    text (a, "x");
+    text (b, "/ml/play");
+    text (b, ",iiiiiiis");
+    for (int v : { 1, 7, 0, revision, 0, 0, 0 }) b.writeIntBigEndian (v);
+    text (b, "Teclas");
+    r.handle (static_cast<const char*> (a.getData()), a.getDataSize());
+    r.handle (static_cast<const char*> (b.getData()), b.getDataSize());
+}
+
+/** Acordes de Live: la especie del intervalo la elige el acorde; sin él, la escala. */
+void testLiveChords()
+{
+    const auto bits = [] (std::initializer_list<int> pcs) { int m = 0; for (int p : pcs) m |= 1 << p; return m; };
+    const auto dom = VocalChiefProcessor::chordFromLive (2, 6, bits ({ 2, 6, 9, 0 }));
+    check (dom.family() == vc::harmony::ChordFamily::Dominant && dom.bass == 6 && dom.tones() == bits ({ 2, 6, 9, 0 }), "Acordes de Live: Re7/Fa# llega entero");
+    check (VocalChiefProcessor::chordFromLive (11, 11, bits ({ 11, 2, 5, 8 })).family() == vc::harmony::ChordFamily::Dim, "Acordes de Live: Si disminuido");
+    check (! VocalChiefProcessor::chordFromLive (-1, 0, 7).valid(), "Acordes de Live: un grupo sin nombre no es un acorde");
+
+    FakeHead head;
+    head.playing = true;
+    const auto la3 = steady (1.0, hz (57));
+    auto p = make (15);
+    p->setPlayHead (&head);
+    set (*p, "natural", 0.0f);
+    set (*p, "outputMode", 1);
+    sendChord (*p->link, 1, 9, bits ({ 9, 1, 4 }));
+    checkVoices (*p, run (*p, la3, { block }), { 64, 60, 52, 45 }, "Acordes de Live: sin pedirlos no cambia nada");
+    set (*p, "chordsFromLive", 1.0f);
+    sendChord (*p->link, 1, 9, bits ({ 9, 1, 4 }));
+    checkVoices (*p, run (*p, la3, { block }), { 64, 61, 52, 45 }, "Acordes de Live: La mayor en Do mayor, la 3\u00aa sube a Do#4"_u);
+    sendChord (*p->link, 2, 5, bits ({ 5, 9, 0 }));
+    checkVoices (*p, run (*p, la3, { block }), { 64, 60, 52, 45 }, "Acordes de Live: con Fa mayor, la 3\u00aa es Do4"_u);
+    sendChord (*p->link, 3, 9, bits ({ 9, 1, 4 }));
+    head.playing = false;
+    checkVoices (*p, run (*p, la3, { block }), { 64, 60, 52, 45 }, "Acordes de Live: con la canci\u00f3n parada, la escala"_u);
+    p->setPlayHead (nullptr);
 }
 
 /** Tonalidad de Live a través de MASTER LINK. Los paquetes se entregan al receptor sin pasar por la red. */
@@ -1032,6 +1238,11 @@ void testCpu()
 void testNoAllocations()
 {
     auto p = make (15, true, true);
+    FakeHead head;
+    head.playing = true;
+    p->setPlayHead (&head);
+    set (*p, "chordsFromLive", 1.0f);
+    sendChord (*p->link, 1, 9, 1 << 9 | 1 << 1 | 1 << 4);
     const int ch = channelsFor (*p);
     const auto sung = steady (1.0, hz (57));
     juce::AudioBuffer<float> buf (ch, 1024);
@@ -1140,6 +1351,41 @@ int main (int argc, char** argv)
         ed.reset();
         return 0;
     }
+    if (argc > 3 && juce::String (argv[1]) == "--snapshot-notas")
+    {
+        // Editor con un audio real: <png> <wav> [capa]
+        FakeHead head;
+        auto p = makeTrack (head);
+        allModes (*p, vc::VoiceMode::Diatonic);
+        set (*p, "h1Degrees", (float) (2 - VocalChiefProcessor::firstDegree));
+        p->track.loadFile (juce::File (juce::String::fromUTF8 (argv[3])), 0.0);
+        p->track.waitUntilReady (60000);
+        auto l = *p->track.notes();
+        if (l.size() > 6)
+        {
+            l[2].voice[0].note = vc::TrackMode::noteFor (p->track.settings(), 0, l[2]) + 2;
+            l[4].voice[0].mute = true;
+            p->track.edit (l);
+            p->track.waitUntilReady (60000);
+        }
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+        auto* window = dynamic_cast<VocalChiefEditor*> (ed.get());
+        window->showNotes (true);
+        for (auto* child : window->getChildren())
+            if (auto* notes = dynamic_cast<NoteEditor*> (child))
+            {
+                notes->setLayer (argc > 4 ? juce::String (argv[4]).getIntValue() : 1);
+                notes->select ({ 2 });
+            }
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.5f);
+        juce::File out (juce::String::fromUTF8 (argv[2]));
+        out.deleteFile();
+        juce::FileOutputStream os (out);
+        juce::PNGImageFormat().writeImageToStream (img, os);
+        ed.reset();
+        p->setPlayHead (nullptr);
+        return 0;
+    }
     if (argc > 2 && juce::String (argv[1]) == "--snapshot-pista")
     {
         FakeHead head;
@@ -1162,9 +1408,16 @@ int main (int argc, char** argv)
         return 0;
     }
     std::printf ("VcHostTests: modos LIVE y Pista\n\n");
-    for (auto* test : { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems,
-                        testClicks, testBypass, testNatural, testTrackMode, testTrackPlugin, testTrackState, testTrackFile, testRunsAndClarity, testChunking, testRates, testMasterLink, testCpu, testNoAllocations, testState, testOddBlocks })
-        test();
+    // Sin argumentos, todas. Con --part 0, 1 o 2 se reparten en tres procesos; la 2 mide tiempos y va mejor sola.
+    const int part = argc > 2 && juce::String (argv[1]) == "--part" ? juce::String (argv[2]).getIntValue() : -1;
+    const std::vector<std::vector<void (*)()>> parts {
+        { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems, testClicks, testBypass,
+          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testLiveChords, testNoAllocations, testState, testOddBlocks },
+        { testTrackMode, testTrackPlugin, testTrackState, testNoteEditing },
+        { testTrackFile, testCpu } };
+    for (int i = 0; i < (int) parts.size(); ++i)
+        if (part < 0 || part == i)
+            for (auto* test : parts[(size_t) i]) test();
     std::printf ("\n%d correctas, %d fallos\n", passes, failures);
     return failures == 0 ? 0 : 1;
 }

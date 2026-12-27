@@ -90,10 +90,16 @@ public:
         (pentatónicas, blues...) pasan a la mayor o a la menor natural, según su tercera. `mask`: relativa a la tónica. */
     static vc::harmony::Scale scaleFromLive (int root, int mask) noexcept;
 
+    //== Acordes de Live (solo en el modo LIVE): las voces diatónicas eligen con ellos la especie de su intervalo.
+    static vc::harmony::Chord chordFromLive (int root, int bass, int mask) noexcept;
+    juce::String liveChordName() const;                  // hilo de mensajes; vacío si no hay
+    static constexpr double chordAhead = 0.04;           // s: la voz suele llegar al acorde nuevo un poco antes
+
     static constexpr int firstDegree = -9;               // índice 0 del parámetro de grados
 
 private:
     masterlink::Key liveKey() const noexcept;
+    vc::harmony::Chord liveChord;                        // hilo de audio
     mutable std::atomic<int> heldKey { 0 };              // última escala de Live: 1 | modo << 1 | tónica << 4 | máscara << 8; 0 = ninguna
     void timerCallback() override;
     vc::TrackMode::Settings trackSettings() const;
@@ -136,7 +142,7 @@ private:
     std::atomic<float>*modeParam = nullptr, *trackLeadParam = nullptr, *hardnessParam = nullptr, *variationParam = nullptr;
     std::atomic<float>*outputModeParam = nullptr, *midiModeParam = nullptr, *registerParam = nullptr, *alignParam = nullptr,
         *leadLevelParam = nullptr, *gateParam = nullptr, *consonantsParam = nullptr, *naturalParam = nullptr, *glideParam = nullptr, *keyParam = nullptr,
-        *scaleParam = nullptr, *keyFromLiveParam = nullptr;
+        *scaleParam = nullptr, *keyFromLiveParam = nullptr, *chordsFromLiveParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefProcessor)
 };

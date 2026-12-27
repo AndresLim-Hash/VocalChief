@@ -42,6 +42,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     choice ("key", "Tonalidad", { "Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si" }, 0);
     choice ("scale", "Escala", { "Mayor", "Menor" }, 0);
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "keyFromLive", 1 }, "Tonalidad de Live", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "chordsFromLive", 1 }, "Acordes de Live", false));
     choice ("midiMode", "MIDI directo", { "Canales 1-4", "Un canal por altura" }, 1);
 
     // Por defecto: 5ª y 3ª por encima, 4ª y 8ª por debajo, abiertas en el estéreo.
@@ -91,6 +92,7 @@ VocalChiefProcessor::VocalChiefProcessor()
     keyParam = get ("key");
     scaleParam = get ("scale");
     keyFromLiveParam = get ("keyFromLive");
+    chordsFromLiveParam = get ("chordsFromLive");
     for (int v = 0; v < vc::numVoices; ++v)
     {
         const juce::String id = "h" + juce::String (v + 1);
@@ -189,6 +191,40 @@ vc::harmony::Scale VocalChiefProcessor::scaleFromLive (int root, int mask) noexc
         return { root, vc::harmony::rotate ((vc::harmony::PcMask) mask, root) };
     const bool minorThird = (mask & (1 << 3)) != 0, majorThird = (mask & (1 << 4)) != 0;
     return minorThird && ! majorThird ? Scale::naturalMinor (root) : Scale::major (root);
+}
+
+vc::harmony::Chord VocalChiefProcessor::chordFromLive (int root, int bass, int mask) noexcept
+{
+    vc::harmony::Chord c;
+    if (root < 0 || mask == 0)
+        return c;
+    c.root = root;
+    c.bass = bass;
+    auto rest = vc::harmony::rotate ((vc::harmony::PcMask) mask, -root);
+    // La primera que haya de cada grupo; lo que sobra son tensiones.
+    const auto take = [&rest] (std::initializer_list<int> options) {
+        for (int i : options)
+            if (vc::harmony::has (rest, i))
+            {
+                rest = (vc::harmony::PcMask) (rest & ~vc::harmony::bit (i));
+                return i;
+            }
+        return -1;
+    };
+    take ({ 0 });
+    c.third = take ({ 4, 3 });
+    c.fifth = c.third == 3 ? take ({ 7, 6 }) : take ({ 7, 8, 6 });
+    c.seventh = take ({ 10, 11 });
+    if (c.seventh < 0) c.seventh = take ({ 9 }); // 6ª o 7ª disminuida
+    if (c.third < 0)   c.sus = take ({ 5, 2 });
+    c.tensions = rest;
+    return c;
+}
+
+juce::String VocalChiefProcessor::liveChordName() const
+{
+    const auto m = link->at (masterlink::Source::Chords, telemetry.ppq.load());
+    return m.hasNow && telemetry.playing.load() ? juce::String::fromUTF8 (m.now.name) : juce::String();
 }
 
 vc::harmony::Scale VocalChiefProcessor::scaleInUse() const noexcept
@@ -347,6 +383,11 @@ void VocalChiefProcessor::readParameters (bool bypassed)
     engine.setNatural (naturalParam->load() * 0.01f);
     engine.setGlide (glideParam->load());
     engine.setScale (scaleInUse());
+    if (chordsFromLiveParam->load() < 0.5f || ! telemetry.playing.load() || ! link->alive())
+        liveChord = {};
+    else if (const auto now = link->at (masterlink::Source::Chords, telemetry.ppq.load() + chordAhead * telemetry.bpm.load() / 60.0); ! now.busy)
+        liveChord = now.hasNow ? chordFromLive (now.now.root, now.now.bass, now.now.mask) : vc::harmony::Chord {};
+    engine.setChord (liveChord);
 
     const bool wantStems = outputModeParam->load() > 0.5f;
     const bool stems = wantStems && auxActive > 0;

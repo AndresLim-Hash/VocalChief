@@ -24,7 +24,20 @@ struct Note
     int first = 0, last = 0; // tramas, ambas incluidas
     int midi = 60;
     float centre = 60.0f;    // altura cantada (mediana), con su desafinación
+    bool operator== (const Note&) const = default;
 };
+
+/** Altura cantada (mediana) entre dos tramas, ambas incluidas; 0 si no hay voz. */
+inline float centreOf (const Contour& c, int first, int last)
+{
+    std::vector<float> p;
+    for (int i = std::max (0, first); i <= last && i < (int) c.pitch.size(); ++i)
+        if (c.pitch[(size_t) i] > 0.0f) p.push_back (c.pitch[(size_t) i]);
+    if (p.empty())
+        return 0.0f;
+    std::nth_element (p.begin(), p.begin() + (long) (p.size() / 2), p.end());
+    return p[p.size() / 2];
+}
 
 /** Altura de toda la pista, con cada trama en el centro de su ventana. */
 inline Contour analyse (const std::vector<float>& x, double sr, Register reg, float gate = 0.00316f,
@@ -133,28 +146,48 @@ inline std::vector<Note> segment (const Contour& c, float change = 24.0f)
     return notes;
 }
 
-/** Transposición de cada trama para que cada nota cantada pase a `target (nota)`. Dentro de la nota se conserva el
-    movimiento propio (`keep` 1 = todo, 0 = plana); en el paso de una a otra, el recorrido se escala al nuevo intervalo.
-    `correct` lleva el centro cantado hacia la nota exacta (0 = conserva la desafinación). */
-inline std::vector<float> shiftCurve (const Contour& c, const std::vector<Note>& notes, const std::function<float (const Note&)>& target,
-                                      float keep = 1.0f, float correct = 0.5f)
+/** Lo que debe cantar una nota. */
+struct Goal
+{
+    float midi = 60.0f;
+    float keep = 1.0f;    // movimiento propio: 1 = el cantado, 0 = plana, 2 = el doble
+    float correct = 0.5f; // lleva el centro cantado hacia la nota exacta (0 = conserva la desafinación)
+    bool glide = false;   // retocada a mano: si la vecina ligada se cantó a la misma altura, se pasa de una a otra en rampa
+};
+
+/** Primera trama de cada nota y el final de la última: los huecos se reparten por la mitad. */
+inline std::vector<int> borders (const std::vector<Note>& notes, int frames)
+{
+    std::vector<int> b { 0 };
+    for (size_t k = 1; k < notes.size(); ++k) b.push_back ((notes[k - 1].last + notes[k].first + 1) / 2);
+    b.push_back (frames);
+    return b;
+}
+
+/** Transposición de cada trama para que cada nota cantada pase a su objetivo. Dentro de la nota se conserva el movimiento
+    propio; en el paso de una a otra, el recorrido se escala al nuevo intervalo. */
+inline std::vector<float> shiftCurve (const Contour& c, const std::vector<Note>& notes, const std::vector<Goal>& goals)
 {
     const size_t n = c.pitch.size();
     std::vector<float> curve (n, 0.0f);
-    if (notes.empty())
+    if (notes.empty() || goals.size() != notes.size())
         return curve;
-    const int half = (int) std::lround (0.04 * keep / c.hop); // paso entre notas ligadas: hasta 40 ms a cada lado
     const float tune = tuning (c);
-    auto wanted = [&] (const Note& a) { return target (a) + (1.0f - correct) * (a.centre - (float) a.midi) + correct * tune; };
+    auto wanted = [&] (size_t k) {
+        const auto& a = notes[k];
+        const auto& g = goals[k];
+        return g.midi + (1.0f - g.correct) * (a.centre - (float) a.midi) + g.correct * tune;
+    };
+    const auto border = borders (notes, (int) n);
     for (size_t k = 0; k < notes.size(); ++k)
     {
         const auto& a = notes[k];
-        const int start = k == 0 ? 0 : (notes[k - 1].last + a.first + 1) / 2;
-        const int end = k + 1 == notes.size() ? (int) n : (a.last + notes[k + 1].first + 1) / 2;
-        for (int i = start; i < end; ++i)
+        const float keep = goals[k].keep;
+        const int half = (int) std::lround (0.04 * std::min (1.0f, keep) / c.hop); // paso entre notas ligadas: hasta 40 ms a cada lado
+        for (int i = border[k]; i < border[k + 1]; ++i)
         {
             const float p = c.pitch[(size_t) i];
-            float out = wanted (a) + (p > 0.0f ? keep * (p - a.centre) : 0.0f), in = p > 0.0f ? p : a.centre;
+            float out = wanted (k) + (p > 0.0f ? keep * (p - a.centre) : 0.0f), in = p > 0.0f ? p : a.centre;
             for (int side = -1; side <= 1; side += 2)
             {
                 const size_t o = k + (size_t) side;
@@ -162,12 +195,19 @@ inline std::vector<float> shiftCurve (const Contour& c, const std::vector<Note>&
                     continue;
                 const auto& b = notes[o];
                 const int gap = side < 0 ? a.first - b.last : b.first - a.last, dist = side < 0 ? i - a.first : a.last - i;
-                if (gap > 2 || dist >= std::min (half, (a.last - a.first) / 2 + 1) || std::abs (b.centre - a.centre) < 0.3f)
+                const int reach = std::min (half, (a.last - a.first) / 2 + 1);
+                if (gap > 2 || dist >= reach)
                     continue;
+                if (std::abs (b.centre - a.centre) < 0.3f)
+                {
+                    if (goals[k].glide || goals[o].glide)
+                        out += 0.5f * (1.0f - ((float) std::max (0, dist) + 0.5f) / (float) reach) * ((wanted (o) - b.centre) - (wanted (k) - a.centre));
+                    continue;
+                }
                 // Recorrido hacia la otra nota: 0 en el centro de esta, 1 en el de la otra.
                 const float u = (p - a.centre) / (b.centre - a.centre);
                 if (u > 0.0f)
-                    out = wanted (a) + std::min (u, 1.0f) * (wanted (b) - wanted (a)) + keep * (u > 1.0f ? (u - 1.0f) * (b.centre - a.centre) : 0.0f);
+                    out = wanted (k) + std::min (u, 1.0f) * (wanted (o) - wanted (k)) + keep * (u > 1.0f ? (u - 1.0f) * (b.centre - a.centre) : 0.0f);
             }
             curve[(size_t) i] = out - in;
         }
@@ -182,5 +222,14 @@ inline std::vector<float> shiftCurve (const Contour& c, const std::vector<Note>&
         smooth[(size_t) i] = s / (float) (2 * r + 1);
     }
     return smooth;
+}
+
+/** Los mismos `keep` y `correct` para todas las notas, con la altura que diga `target`. */
+inline std::vector<float> shiftCurve (const Contour& c, const std::vector<Note>& notes, const std::function<float (const Note&)>& target,
+                                      float keep = 1.0f, float correct = 0.5f)
+{
+    std::vector<Goal> goals;
+    for (const auto& a : notes) goals.push_back ({ target (a), keep, correct, false });
+    return shiftCurve (c, notes, goals);
 }
 }

@@ -151,5 +151,25 @@ Proyecto propio en `data/ableton_prueba/pista/` (fuera de git): 16 s de notas si
 
 **Sin probar en Ableton:** el botón «Recuperar voz», saltos con clic de ratón durante la reproducción, clips con warp arrastrados (se espera que llegue el archivo original, sin el warp), arrastrar desde el explorador y otras frecuencias de muestreo.
 
+## P3. Editor de notas (0.7.0, 27-12-2026; falta Ableton y la prueba del usuario)
+`src/ui/NoteEditor.*` y `src/plugin/TrackMode.*`. Se abre con «Editar notas», arriba, y ocupa la ventana.
+
+- **Capas:** «Voz» muestra las notas cantadas y sirve para corregir las mal detectadas: sus cambios valen para todas las armonías. H1 a H4 muestran lo que canta cada una, con la voz de fondo.
+- **Notas:** arrastrar o flechas (con Mayús, una octava); doble clic o «Cortar»; «Unir»; Supr o «Silenciar»; selección con Mayús, recuadro o Ctrl+A.
+- **Por nota:** vibrato y movimiento (0 a 200 %), volumen (−24 a +12 dB) y timbre (±6 semitonos de formantes).
+- **Nota fijada a mano:** no cambia al tocar la tonalidad o el intervalo. Si se devuelve a la nota propuesta, vuelve a seguirlos.
+- **Deshacer:** propio del editor (200 pasos), porque el DAW no ve estos cambios. No sobrevive a cerrar el proyecto; los retoques, sí.
+- **Cálculo:** se comparan las curvas de antes y de ahora y se rehacen solo las frases distintas, cortando donde suena el original (60 ms o más sin altura). El filtro de tono es el de la voz entera.
+
+| Medida | Resultado |
+|---|---|
+| Sin retoques, frente a la 0.6.1 (2 voces reales, 8 casos cada una) | idéntico bit a bit |
+| Retocar una nota en una canción de 4 min con 4 voces | 0,3 a 0,5 s |
+| Rehacer una frase sin cambiarla (voz real) | nivel ±0,32 dB; afinación p99, 8 cents |
+| Frase más larga rehecha en esas voces | 8,4 s de audio |
+| VcHostTests | 128 de 128; 25 del editor |
+
+**Límites:** no hay escucha de la nota al arrastrarla (se oye al reproducir la canción). El sonido de los retoques extremos (saltos grandes, vibrato al 200 %, timbre a ±6) no se ha escuchado.
+
 ## Sin probar todavía
-Editor de notas, mover tiempos, varias voces a la vez y la voz del propio usuario.
+Mover tiempos, varias voces a la vez y la voz del propio usuario.

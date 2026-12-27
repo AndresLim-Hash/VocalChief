@@ -15,16 +15,18 @@
 
 #include "MasterLink.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <random>
 
 namespace masterlink
 {
 namespace
 {
-constexpr int maxSections = 1024;
+constexpr int maxSections = 1024, maxEvents = 20000, notesPerPacket = 40;
 
 long long nowMs() noexcept
 {
@@ -118,6 +120,41 @@ std::string textOf (const Arg& a)
     return s;
 }
 
+/** Escritor de un mensaje OSC. */
+struct Writer
+{
+    std::string types = ",", data;
+    static void pad (std::string& s) { s.append (4 - s.size() % 4, '\0'); }
+    void bits (uint32_t b) { for (int i = 24; i >= 0; i -= 8) data += (char) (b >> i); }
+    Writer& add (int v) { types += 'i'; bits ((uint32_t) v); return *this; }
+    Writer& add (double v)
+    {
+        const float f = (float) v;
+        uint32_t b;
+        std::memcpy (&b, &f, sizeof b);
+        types += 'f';
+        bits (b);
+        return *this;
+    }
+    Writer& add (const std::string& v)
+    {
+        auto s = v.substr (0, v.find ('\0'));
+        pad (s);
+        types += 's';
+        data += s;
+        return *this;
+    }
+    std::string message (std::string address) const
+    {
+        auto t = types;
+        pad (address);
+        pad (t);
+        return address + t + data;
+    }
+};
+
+bool isText (const Arg& a) { return a.type == 's' || a.type == 'S'; }
+
 #ifdef _WIN32
 using Socket = SOCKET;
 void close (Socket s) { ::closesocket (s); }
@@ -151,6 +188,7 @@ std::shared_ptr<Receiver> Receiver::shared()
 
 Receiver::Receiver()
 {
+    tickets = (int) (std::random_device {}() & 0x3fffffffu); // para que dos plugins no usen el mismo número de orden
    #ifdef _WIN32
     WSADATA data;
     started = WSAStartup (MAKEWORD (2, 2), &data) == 0;
@@ -233,6 +271,119 @@ bool Receiver::alive() const noexcept
     return t >= 0 && nowMs() - t < 3000;
 }
 
+Moment Receiver::at (Source source, double beat) const noexcept
+{
+    Moment m;
+    const std::unique_lock<std::mutex> guard (patternLock, std::try_to_lock);
+    if (! guard.owns_lock())
+    {
+        m.busy = true;
+        return m;
+    }
+    const auto& p = patterns[(int) source];
+    const auto& e = p.events;
+    if (e.empty() || ! std::isfinite (beat))
+        return m;
+    const double length = p.to - p.from;
+    const bool loops = length > 0.0;
+    double x = beat - p.anchor;
+    const bool wrapped = loops && x >= p.to;
+    if (wrapped)
+        x = p.from + std::fmod (x - p.from, length);
+    const auto by = [] (double v, const Event& ev) { return v < ev.beat; };
+    const auto next = std::upper_bound (e.begin(), e.end(), x + 1.0e-4, by);
+    // En las vueltas siguientes ya no cuenta lo que hay antes del bucle (la entrada del clip).
+    if (next != e.begin() && ! (wrapped && (next - 1)->beat < p.from - 1.0e-4))
+    {
+        m.hasNow = true;
+        m.now = *(next - 1);
+        m.since = std::max (0.0, x - m.now.beat);
+    }
+    else if (loops && e.back().beat >= p.from)
+    {
+        m.hasNow = true;
+        m.now = e.back();
+        m.since = x + length - m.now.beat;
+    }
+    if (next != e.end())
+    {
+        m.hasNext = true;
+        m.next = *next;
+        m.until = m.next.beat - x;
+    }
+    else if (loops)
+    {
+        const auto first = std::lower_bound (e.begin(), e.end(), p.from - 1.0e-4, [] (const Event& ev, double v) { return ev.beat < v; });
+        if (first != e.end())
+        {
+            m.hasNext = true;
+            m.next = *first;
+            m.until = m.next.beat + length - x;
+        }
+    }
+    return m;
+}
+
+int Receiver::command (const std::string& address, const std::vector<std::string>& packets, int ticket)
+{
+    // Cada paquete llega sin cabecera: aquí se le pone el id del dispositivo, que es lo que lo autoriza.
+    int id = 0, port = 0;
+    {
+        const std::lock_guard<std::mutex> guard (lock);
+        id = deviceId;
+        port = devicePort;
+    }
+    if (! alive() || port == 0 || boundPort == 0)
+        return 0;
+    Writer head;
+    head.add (protocolVersion).add (id).add (ticket);
+    sockaddr_in to {};
+    to.sin_family = AF_INET;
+    to.sin_port = htons ((unsigned short) port);
+    to.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+    for (const auto& body : packets)
+    {
+        // `body`: tipos, un cero y los datos.
+        const auto cut = body.find ('\0');
+        Writer w = head;
+        w.types += body.substr (0, cut);
+        w.data += body.substr (cut + 1);
+        const auto bytes = w.message (address);
+        if (::sendto ((Socket) socketHandle, bytes.data(), (int) bytes.size(), 0, reinterpret_cast<const sockaddr*> (&to), sizeof to) != (int) bytes.size())
+            return 0;
+    }
+    return ticket;
+}
+
+namespace
+{
+std::string body (const Writer& w) { return w.types.substr (1) + '\0' + w.data; }
+}
+
+int Receiver::setKey (int root, int mask)
+{
+    return command ("/ml/do/key", { body (Writer().add (root).add (mask)) }, ++tickets);
+}
+
+int Receiver::addLocator (double beat, const std::string& name)
+{
+    return command ("/ml/do/locator", { body (Writer().add (beat).add (name)) }, ++tickets);
+}
+
+int Receiver::createClip (const std::string& name, double beats, const std::vector<Note>& notes)
+{
+    std::vector<std::string> packets;
+    for (size_t i = 0; i < notes.size(); i += notesPerPacket)
+    {
+        Writer w;
+        w.add (name).add (beats).add ((int) notes.size()).add ((int) i);
+        for (size_t k = i; k < std::min (notes.size(), i + notesPerPacket); ++k)
+            w.add (notes[k].pitch).add (notes[k].start).add (notes[k].length).add (notes[k].velocity);
+        packets.push_back (body (w));
+    }
+    return packets.empty() ? 0 : command ("/ml/do/clip", packets, ++tickets);
+}
+
 Info Receiver::info() const
 {
     const std::lock_guard<std::mutex> guard (lock);
@@ -307,6 +458,110 @@ bool Receiver::handle (const char* data, size_t size)
         }
         if (p.count == total)
             (kind == 0 ? current.locators : current.scenes) = p.items;
+    }
+    else if (address == "/ml/hello")
+    {
+        int port = 0;
+        if (! integer (a, 2, 1024, 65535, port))
+            return false;
+        deviceId = id;
+        devicePort = port;
+    }
+    else if (address == "/ml/clip")
+    {
+        int kind = 0, warped = 0;
+        if (a.size() < 10 || ! integer (a, 2, 0, 2, kind) || ! integer (a, 5, 0, 1, warped))
+            return false;
+        for (size_t i = 6; i < 10; ++i)
+            if (isText (a[i]))
+                return false;
+        current.clip = { (Clip::Kind) kind, textOf (a[3]), textOf (a[4]), warped != 0, a[6].number, a[7].number, a[8].number, a[9].number };
+    }
+    else if (address == "/ml/done")
+    {
+        int ticket = 0, ok = 0;
+        if (a.size() < 5 || ! integer (a, 2, 1, 2147483647, ticket) || ! integer (a, 3, 0, 1, ok))
+            return false;
+        current.answer = { ticket, ok != 0, textOf (a[4]) };
+    }
+    else if (address == "/ml/pattern")
+    {
+        int revision = 0, kind = 0, total = 0, first = 0;
+        if (! integer (a, 2, 0, 2147483647, revision) || ! integer (a, 3, 0, 1, kind) || ! integer (a, 4, 0, maxEvents, total) || ! integer (a, 5, 0, maxEvents, first))
+            return false;
+        const size_t fields = kind == 0 ? 5 : 2, count = (a.size() - 6) / fields;
+        if ((a.size() - 6) % fields != 0 || (size_t) first + count > (size_t) total)
+            return false;
+        std::vector<Event> events (count);
+        for (size_t n = 0, i = 6; n < count; ++n, i += fields)
+        {
+            auto& e = events[n];
+            if (isText (a[i]))
+                return false;
+            e.beat = a[i].number;
+            if (kind == 1)
+            {
+                if (! integer (a, i + 1, 0, 127, e.velocity))
+                    return false;
+                continue;
+            }
+            if (! integer (a, i + 1, 0, 4095, e.mask) || ! integer (a, i + 2, -1, 11, e.root) || ! integer (a, i + 3, -1, 11, e.bass))
+                return false;
+            const auto name = textOf (a[i + 4]);
+            std::memcpy (e.name, name.data(), std::min (name.size(), sizeof e.name - 1));
+        }
+        auto& p = incoming[kind];
+        if (p.revision != revision || p.total != total || p.id != id)
+        {
+            p = {};
+            p.revision = revision;
+            p.total = total;
+            p.id = id;
+            p.events.resize ((size_t) total);
+            p.have.assign ((size_t) total, false);
+        }
+        for (size_t n = 0; n < count; ++n)
+        {
+            const size_t k = (size_t) first + n;
+            p.events[k] = events[n];
+            if (! p.have[k])
+            {
+                p.have[k] = true;
+                ++p.count;
+            }
+        }
+    }
+    else if (address == "/ml/play")
+    {
+        int kind = 0, revision = 0;
+        if (a.size() < 8 || ! integer (a, 2, 0, 1, kind) || ! integer (a, 3, 0, 2147483647, revision) || isText (a[4]) || isText (a[5]) || isText (a[6]))
+            return false;
+        const auto& in = incoming[kind];
+        const bool same = patternRevision[kind] == revision && patternId[kind] == id;
+        if (same || (in.revision == revision && in.id == id && in.count == in.total)) // si no, sigue el anterior hasta tenerlo entero
+        {
+            Pattern next;
+            if (! same)
+            {
+                next.events = in.events;
+                std::stable_sort (next.events.begin(), next.events.end(), [] (const Event& x, const Event& y) { return x.beat < y.beat; });
+            }
+            next.anchor = a[4].number;
+            next.from = a[5].number;
+            next.to = a[6].number;
+            {
+                const std::lock_guard<std::mutex> swapping (patternLock);
+                auto& p = patterns[kind];
+                if (! same)
+                    p.events.swap (next.events); // la memoria vieja se libera ya sin el cerrojo
+                p.anchor = next.anchor;
+                p.from = next.from;
+                p.to = next.to;
+            }
+            patternRevision[kind] = revision;
+            patternId[kind] = id;
+        }
+        (kind == 0 ? current.chordTrack : current.kickTrack) = textOf (a[7]);
     }
     else
         return false;

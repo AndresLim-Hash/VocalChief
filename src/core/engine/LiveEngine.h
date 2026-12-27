@@ -91,6 +91,8 @@ public:
         shifter.setGate (rmsLinear);
     }
     void setScale (const harmony::Scale& s) noexcept { scale = s; }
+    /** Con un acorde válido, las voces diatónicas toman de él la especie de su intervalo (modo cromático de D-055). */
+    void setChord (const harmony::Chord& c) noexcept { chord = c; }
     void setGlide (float ms) noexcept { glideMs = ms; }
     void setUnvoicedGain (float g) noexcept { unvoicedGain = g; }
     /** Melismas (KI-018): mientras la lead se mueve, la armonía recorre la escala con ella (o mantiene su nota MIDI) sin
@@ -270,6 +272,11 @@ private:
         }
     }
 
+    int shiftFor (int note, int degrees) const noexcept
+    {
+        return (chord.valid() ? harmony::chromatic (note, degrees, chord, scale) : harmony::diatonic (note, degrees, scale)) - note;
+    }
+
     /** Transposición diatónica para una altura entre dos notas de la escala: el intervalo de cada una cerca de ella y una transición suave en medio. */
     float runShift (int degrees) const noexcept
     {
@@ -278,7 +285,7 @@ private:
         int lo = (int) std::floor (leadPitch), hi = lo + 1;
         while (! scale.contains (lo)) --lo;
         while (! scale.contains (hi)) ++hi;
-        const float a = (float) (harmony::diatonic (lo, degrees, scale) - lo), b = (float) (harmony::diatonic (hi, degrees, scale) - hi);
+        const float a = (float) shiftFor (lo, degrees), b = (float) shiftFor (hi, degrees);
         const float u = std::clamp (((leadPitch - (float) lo) / (float) (hi - lo) - run.hold) / (1.0f - 2.0f * run.hold), 0.0f, 1.0f);
         return a + (b - a) * u * u * (3.0f - 2.0f * u);
     }
@@ -303,7 +310,7 @@ private:
                     v.on = lead >= 0;
                     if (v.on)
                     {
-                        v.target = (float) (harmony::diatonic (lead, v.setup.degrees, scale) - lead);
+                        v.target = (float) shiftFor (lead, v.setup.degrees);
                         if (follow > 0.0f)
                             v.target += follow * (runShift (v.setup.degrees) - v.target);
                     }
@@ -333,6 +340,7 @@ private:
     PsolaShifter shifter;
     NoteTracker notes;
     harmony::Scale scale = harmony::Scale::major (0);
+    harmony::Chord chord;
     std::array<VoiceState, numVoices> voices {};
     std::array<float, numVoices> detune {}, slow {}, fast {};
     static constexpr float timbres[numVoices] = { 1.05f, 0.95f, 0.94f, 1.04f };
