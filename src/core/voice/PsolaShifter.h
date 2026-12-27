@@ -80,6 +80,9 @@ public:
         alignRate = align;
         narrowing = narrow;
     }
+    /** Timbre de una voz: escala sus formantes (1 = los de la lead; > 1, más pequeña y clara). Lee como mucho
+        |1 - escala| semigranos por delante: hay que dar ese margen con `lookahead` en prepare(). */
+    void setTimbre (int v, float formantScale) noexcept { voices[(size_t) v].timbre = formantScale; }
     const PitchTracker& pitch() const noexcept { return tracker; }
     int samplesUntilFrame() const noexcept { return tracker.samplesUntilFrame(); }
     void setGate (float rmsLinear) noexcept { tracker.setGate (rmsLinear); }
@@ -165,6 +168,7 @@ private:
     struct Voice
     {
         bool active = false;
+        float timbre = 1.0f;
         float ratio = 1.0f, unvoicedGain = 0.25f, voicedGain = 1.0f;
         double ts = 0.0;
         long long cursor = 0;
@@ -301,7 +305,7 @@ private:
             if (off > -gr.L)
             {
                 const float w = 0.5f + 0.5f * std::cos ((float) (3.14159265358979323846 * off / gr.L));
-                y += gr.gain * w * read (gr.a + off);
+                y += gr.gain * w * read (gr.a + off * v.timbre);
             }
             ++g;
         }

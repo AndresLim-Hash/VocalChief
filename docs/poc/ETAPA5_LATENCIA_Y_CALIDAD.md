@@ -91,3 +91,19 @@ Todas cantan las notas que decide el motor LIVE, con las consonantes al 25 %. «
 - Las grabaciones no son la causa: los originales son «Bien» en las 6.
 - La causa debe de estar en algo común a las tres. Sin comprobar: consonantes al 25 %, copia exacta del vibrato y del tiempo de la lead, sonido seco o el transporte de la misma voz en sí.
 - La escala de tres valores es gruesa: no dice si hay preferencias pequeñas entre versiones.
+
+## Origen de lo «robótico» (27-12-2026, a medias)
+El usuario lo describe como «robótico o metálico», con voces poco reales y, sobre todo, **melismas robóticos en todas las versiones**.
+
+- **Zumbido en agudos, descartado** (modo `metal`): a +4 y +7, la periodicidad por bandas es casi la de la voz original.
+- **Cortes por detección sonoro/sordo, descartado** (modo `cortes`): 0,13 por segundo en Vocadito y 0,01 en Dagstuhl.
+- **Melismas** (modo `melismas`, Vocadito, 1167 notas ligadas de menos de 250 ms): `NoteTracker` no decide mientras la altura se mueve y la armonía conserva el intervalo anterior.
+
+| Seguimiento | Melisma: tiempo a > 0,5 st del intervalo | Notas largas | Golpes/s en melisma | Golpes/s en notas largas |
+|---|---|---|---|---|
+| Actual | 20,4 % | 15,9 % | 3,01 | 1,58 |
+| Continuo (`setFollowRuns`) | 14,4 % | 11,9 % | 3,66 | 2,68 |
+
+El seguimiento continuo acierta más el intervalo, pero **da más golpes**: todavía no sirve. Está desactivado por defecto y nadie lo ha escuchado.
+
+**Siguiente paso:** quitar los golpes (transición más ancha entre notas de la escala, histéresis al entrar y salir del seguimiento, glide de más de 15 ms), volver a medir y pasar VcHostTests. Después, escucha con fragmentos ricos en melismas: LIVE, melismas corregidos, y estos con voz humana (`setDetune`, `setTimbre`) y consonantes completas. Los `E5C_*.wav` ya generados no incluyen el arreglo de melismas.

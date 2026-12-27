@@ -59,6 +59,7 @@ public:
         shifter.reset();
         notes.reset();
         lead = -1;
+        running = false;
         leadState = LeadState::Silence;
         for (auto& v : voices)
         {
@@ -78,6 +79,12 @@ public:
     void setScale (const harmony::Scale& s) noexcept { scale = s; }
     void setGlide (float ms) noexcept { glideMs = ms; }
     void setUnvoicedGain (float g) noexcept { unvoicedGain = g; }
+    /** Melismas (KI-018): mientras la lead se mueve, la armonía recorre la escala con ella (o mantiene su nota MIDI) sin
+        esperar a que se decida la nota. En las notas estables no cambia nada. */
+    void setFollowRuns (bool on) noexcept { followRuns = on; }
+    /** Desafinación propia de la voz, en semitonos, encima de su nota; y su timbre (ver PsolaShifter::setTimbre). */
+    void setDetune (int v, float semitones) noexcept { detune[(size_t) v] = semitones; }
+    void setTimbre (int v, float formantScale) noexcept { shifter.setTimbre (v, formantScale); }
     void setVoice (int v, const VoiceSetup& s) noexcept { voices[(size_t) v].setup = s; }
 
     /** Nota MIDI de cada voz (-1 = ninguna). Vale desde la muestra siguiente. */
@@ -162,10 +169,26 @@ private:
             // Al empezar una frase la nota decidida tarda unos 25 ms: mientras, vale la altura redondeada.
             lead = notes.note() >= 0 ? notes.note() : (int) std::lround (69.0f + 12.0f * std::log2 (f.f0 / 440.0f));
             leadState = notes.note() >= 0 && notes.settled() ? LeadState::Note : LeadState::Transition;
+            leadPitch = 69.0f + 12.0f * std::log2 (f.f0 / 440.0f);
+            running = followRuns && (leadState != LeadState::Note || std::abs (leadPitch - (float) lead) > 0.6f);
         }
         else
             leadState = f.rms >= gate ? LeadState::Unvoiced : LeadState::Silence;
         updateTargets ((float) (1000.0 * shifter.pitch().hopSize() / sr));
+    }
+
+    /** Transposición diatónica para una altura entre dos notas de la escala: el intervalo de cada una cerca de ella (±0,3
+        de su distancia) y una transición suave en medio. */
+    float runShift (int degrees) const noexcept
+    {
+        if (! scale.valid())
+            return 0.0f;
+        int lo = (int) std::floor (leadPitch), hi = lo + 1;
+        while (! scale.contains (lo)) --lo;
+        while (! scale.contains (hi)) ++hi;
+        const float a = (float) (harmony::diatonic (lo, degrees, scale) - lo), b = (float) (harmony::diatonic (hi, degrees, scale) - hi);
+        const float u = std::clamp (((leadPitch - (float) lo) / (float) (hi - lo) - 0.3f) / 0.4f, 0.0f, 1.0f);
+        return a + (b - a) * u * u * (3.0f - 2.0f * u);
     }
 
     void updateTargets (float elapsedMs) noexcept
@@ -187,12 +210,12 @@ private:
                 case VoiceMode::Diatonic:
                     v.on = lead >= 0;
                     if (v.on)
-                        v.target = (float) (harmony::diatonic (lead, v.setup.degrees, scale) - lead);
+                        v.target = running ? runShift (v.setup.degrees) : (float) (harmony::diatonic (lead, v.setup.degrees, scale) - lead);
                     break;
                 case VoiceMode::Midi:
                     v.on = lead >= 0 && v.midi >= 0;
                     if (v.on)
-                        v.target = (float) (v.midi - lead);
+                        v.target = (float) v.midi - (running ? leadPitch : (float) lead);
                     break;
             }
             if (v.on && lead >= 0)
@@ -205,9 +228,9 @@ private:
             else if (v.on)
             {
                 const float d = v.target - v.current;
-                v.current = std::abs (d) < 0.02f ? v.target : v.current + d * std::min (1.0f, 3.0f * elapsedMs / glideMs);
+                v.current = std::abs (d) < 0.02f ? v.target : v.current + d * std::min (1.0f, 3.0f * elapsedMs / (running ? std::min (glideMs, runGlideMs) : glideMs));
             }
-            shifter.setVoice (i, v.on || v.env > 0.0f, v.current, unvoicedGain);
+            shifter.setVoice (i, v.on || v.env > 0.0f, v.current + detune[(size_t) i], unvoicedGain);
         }
     }
 
@@ -215,10 +238,13 @@ private:
     NoteTracker notes;
     harmony::Scale scale = harmony::Scale::major (0);
     std::array<VoiceState, numVoices> voices {};
+    std::array<float, numVoices> detune {};
     double sr = 48000.0;
     float envStep = 0.002f, gate = 0.003f, glideMs = 30.0f, unvoicedGain = 0.25f;
     int lead = -1;
     LeadState leadState = LeadState::Silence;
-    bool retarget = false;
+    static constexpr float runGlideMs = 15.0f;
+    float leadPitch = 60.0f;
+    bool retarget = false, followRuns = false, running = false;
 };
 }

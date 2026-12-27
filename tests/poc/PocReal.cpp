@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <random>
 #include <array>
 #include <chrono>
 #include <thread>
@@ -966,6 +967,215 @@ void runTrioLab (std::vector<Track> tracks)
 }
 
 //==============================================================================
+// KI-018, «robótico o metálico»: ¿se vuelve periódico el ruido de la voz (aire, roce) al transponer?
+struct Biquad
+{
+    double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+    static Biquad pass (double sr, double fc, bool high)
+    {
+        const double w = twoPi * fc / sr, c = std::cos (w), al = std::sin (w) * 0.70710678, a0 = 1.0 + al;
+        Biquad q;
+        q.b0 = q.b2 = (high ? 1.0 + c : 1.0 - c) * 0.5 / a0;
+        q.b1 = (high ? -(1.0 + c) : 1.0 - c) / a0;
+        q.a1 = -2.0 * c / a0;
+        q.a2 = (1.0 - al) / a0;
+        return q;
+    }
+    float operator() (float x)
+    {
+        const double y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        return (float) y;
+    }
+};
+
+/** Linkwitz-Riley de 4º orden: dos Butterworth en serie. La suma de grave y agudo es plana. */
+std::vector<float> lr4 (const std::vector<float>& x, double sr, double fc, bool high)
+{
+    auto a = Biquad::pass (sr, fc, high), b = a;
+    std::vector<float> y (x.size());
+    for (size_t i = 0; i < x.size(); ++i) y[i] = b (a (x[i]));
+    return y;
+}
+
+constexpr double kBands[][2] = { { 1500, 3000 }, { 3000, 5000 }, { 5000, 8000 }, { 8000, 12000 } };
+
+/** Parecido de cada banda consigo misma un periodo después (1 = zumbido perfecto, 0 = ruido), mediana de las tramas sonoras. */
+std::array<double, 4> periodicity (const Track& tr, const std::vector<float>& y, double ratio, int delay)
+{
+    std::array<double, 4> res {};
+    for (int b = 0; b < 4; ++b)
+    {
+        const auto z = lr4 (lr4 (y, tr.sr, kBands[b][0], true), tr.sr, kBands[b][1], false);
+        std::vector<double> all;
+        const int W = (int) (0.03 * tr.sr);
+        for (double t = 0.1; (t + 0.1) * tr.sr + delay < (double) y.size(); t += 0.02)
+        {
+            if (! tr.voicedOver (t - 0.05, t + 0.08)) continue;
+            const double T = tr.sr / (tr.gt (t + 0.02) * ratio);
+            const size_t s = (size_t) (t * tr.sr) + (size_t) delay;
+            double best = 0.0;
+            for (int lag = (int) (T * 0.98); lag <= (int) (T * 1.02) + 1; ++lag)
+            {
+                double xy = 0, xx = 1e-12, yy = 1e-12;
+                for (int i = 0; i < W; ++i)
+                {
+                    const double p = z[s + (size_t) i], q = z[s + (size_t) (i + lag)];
+                    xy += p * q; xx += p * p; yy += q * q;
+                }
+                best = std::max (best, xy / std::sqrt (xx * yy));
+            }
+            all.push_back (best);
+        }
+        res[(size_t) b] = all.empty() ? 0.0 : percentile (all, 0.5);
+    }
+    return res;
+}
+
+void runMetal (std::vector<Track> tracks)
+{
+    std::sort (tracks.begin(), tracks.end(), [] (auto& a, auto& b) { return a.medianF0 < b.medianF0; });
+    const size_t want = std::min<size_t> (8, tracks.size());
+    const int semis[4] = { 4, 7, -5, -12 };
+    std::array<vc::VoiceSetup, 4> setup;
+    for (int v = 0; v < 4; ++v) setup[(size_t) v] = { vc::VoiceMode::Fixed, semis[v], 0 };
+    std::vector<std::array<std::array<double, 4>, 9>> rows (want);
+    std::atomic<size_t> next { 0 };
+    std::vector<std::thread> pool;
+    for (int th = 0; th < 3; ++th)
+        pool.emplace_back ([&] {
+            for (size_t k; (k = next++) < want;)
+            {
+                Track tr = tracks[k * tracks.size() / want];
+                tr.x.resize (std::min (tr.x.size(), (size_t) (10.0 * tr.sr)));
+                rows[k][0] = periodicity (tr, tr.x, 1.0, 0);
+                int r = 1;
+                for (const auto& c : { kLive, kHq80 })
+                {
+                    std::vector<float> out[4];
+                    const int d = runTrio (c, tr, setup, {}, out);
+                    for (int v = 0; v < 4; ++v) rows[k][(size_t) r++] = periodicity (tr, out[v], std::pow (2.0, semis[v] / 12.0), d);
+                }
+            }
+        });
+    for (auto& t : pool) t.join();
+    std::printf ("| Señal | 1,5-3 kHz | 3-5 kHz | 5-8 kHz | 8-12 kHz |\n|---|---|---|---|---|\n");
+    for (int r = 0; r < 9; ++r)
+    {
+        if (r == 0) std::printf ("| Original |");
+        else std::printf ("| %s %+d |", r < 5 ? "LIVE" : "HQ", semis[(r - 1) % 4]);
+        for (size_t b = 0; b < 4; ++b)
+        {
+            double s = 0;
+            for (auto& x : rows) s += x[(size_t) r][b];
+            std::printf (" %.2f |", s / (double) want);
+        }
+        std::printf ("\n");
+    }
+}
+
+/** KI-018: cortes de nivel por cambios sonoro/sordo del detector dentro de tramos anotados como sonoros. */
+void runCuts (const std::vector<Track>& tracks)
+{
+    double voicedS = 0, lostS = 0, edgeS = 0, shiftJumps = 0;
+    int cuts = 0;
+    for (const auto& tr : tracks)
+    {
+        vc::LiveEngine e;
+        e.prepare (tr.sr, tr.reg);
+        e.setGate (0.00316f);
+        e.setScale (bestKey (tr));
+        e.setVoice (1, { vc::VoiceMode::Diatonic, 0, 2 });
+        vc::PitchTracker pt;
+        pt.prepare (tr.sr, tr.reg, vc::PitchMethod::Voted);
+        const int hop = pt.hopSize();
+        const size_t len = std::min (tr.x.size(), (size_t) (20.0 * tr.sr));
+        std::vector<float> scratch ((size_t) hop);
+        float* o[4] = { scratch.data(), scratch.data(), scratch.data(), scratch.data() };
+        bool was = false;
+        int note = -1;
+        for (size_t pos = 0; pos + (size_t) hop <= len; pos += (size_t) hop)
+        {
+            e.process (tr.x.data() + pos, o, hop);
+            // Instante de audio al que se aplica la decisión: lo que está saliendo ahora.
+            const double t = ((double) (pos + (size_t) hop) - e.latencySamples()) / tr.sr;
+            const bool v = e.pitch().voiced;
+            if (tr.gt (t) > 0.0)
+            {
+                voicedS += hop / tr.sr;
+                if (! v) (tr.voicedOver (t - 0.05, t + 0.05) ? lostS : edgeS) += hop / tr.sr;
+                if (was && ! v && tr.voicedOver (t - 0.05, t + 0.05)) ++cuts;
+                const int target = (int) std::lround (e.voiceShift (1));
+                if (v && note >= 0 && target != note) ++shiftJumps;
+                note = target;
+            }
+            else note = -1;
+            was = v;
+        }
+    }
+    std::printf ("| Tiempo sonoro | Atenuado en mitad de la nota | Atenuado en los bordes | Cortes en mitad de la nota | Cambios de intervalo |\n|---|---|---|---|---|\n"
+                 "| %.0f s | %.1f %% | %.1f %% | %.2f por segundo | %.2f por segundo |\n", voicedS, 100 * lostS / voicedS, 100 * edgeS / voicedS, cuts / voicedS, shiftJumps / voicedS);
+}
+
+/** KI-018, melismas: notas anotadas de menos de 250 ms ligadas a otra. Compara el intervalo que suena con el diatónico de la
+    nota anotada, y cuenta los golpes: la armonía se mueve más de 0,7 semitonos en 20 ms y la lead menos de 0,35. */
+void runRuns (const std::vector<Track>& tracks)
+{
+    std::printf ("| Seguimiento | Notas | Notas de melisma | Melisma: tiempo a > 0,5 st | Notas largas: tiempo a > 0,5 st | Golpes por segundo de melisma | Golpes por segundo en notas largas |\n|---|---|---|---|---|---|---|\n");
+    for (int follow = 0; follow < 2; ++follow)
+    {
+        double bad[2] {}, tot[2] {};
+        int hits[2] {}, runs = 0, all = 0;
+        for (const auto& tr : tracks)
+        {
+            if (tr.notes.empty()) continue;
+            const auto key = bestKey (tr);
+            vc::LiveEngine e;
+            e.prepare (tr.sr, tr.reg);
+            e.setGate (0.00316f);
+            e.setScale (key);
+            e.setFollowRuns (follow == 1);
+            e.setVoice (0, { vc::VoiceMode::Diatonic, 0, 2 });
+            const int hop = (int) std::lround (tr.sr * 0.0025);
+            std::vector<float> s ((size_t) hop);
+            float* o[4] = { s.data(), s.data(), s.data(), s.data() };
+            std::vector<double> t, shift;
+            for (size_t pos = 0; pos + (size_t) hop <= tr.x.size(); pos += (size_t) hop)
+            {
+                e.process (tr.x.data() + pos, o, hop);
+                t.push_back (((double) (pos + (size_t) hop) - e.latencySamples()) / tr.sr);
+                shift.push_back (e.voiceShift (0));
+            }
+            for (size_t n = 0; n < tr.notes.size(); ++n)
+            {
+                const auto& a = tr.notes[n];
+                const bool tied = (n > 0 && a.on - tr.notes[n - 1].on - tr.notes[n - 1].dur < 0.03)
+                               || (n + 1 < tr.notes.size() && tr.notes[n + 1].on - a.on - a.dur < 0.03);
+                const int k = a.dur < 0.25 && tied ? 0 : 1;
+                runs += k == 0;
+                ++all;
+                const int note = (int) std::lround (69.0 + 12.0 * std::log2 (a.hz / 440.0));
+                const double want = vc::harmony::diatonic (note, 2, key) - note;
+                double lastHit = -1.0;
+                for (size_t i = 8; i < t.size(); ++i)
+                {
+                    if (t[i] < a.on || t[i] > a.on + a.dur) continue;
+                    const double f1 = tr.gt (t[i]), f0 = tr.gt (t[i - 8]);
+                    if (f1 <= 0.0 || f0 <= 0.0) continue;
+                    tot[k] += 1.0;
+                    bad[k] += std::abs (shift[i] - want) > 0.5;
+                    const double lead = 12.0 * std::log2 (f1 / f0), mov = lead + shift[i] - shift[i - 8];
+                    if (std::abs (mov) > 0.7 && std::abs (lead) < 0.35 && t[i] - lastHit > 0.05) { ++hits[k]; lastHit = t[i]; }
+                }
+            }
+        }
+        std::printf ("| %s | %d | %d | %.1f %% | %.1f %% | %.2f | %.2f |\n", follow ? "Continuo" : "Actual", all, runs, 100 * bad[0] / tot[0], 100 * bad[1] / tot[1],
+                     hits[0] / (tot[0] * 0.0025), hits[1] / (tot[1] * 0.0025));
+    }
+}
+
+//==============================================================================
 /** KI-018, escucha a ciegas de tres versiones: LIVE, PSOLA con 25 ms en total y HQ de 80 ms. Mismas notas y consonantes, mismo
     nivel y retardo compensado: solo se compara el sonido. */
 void runTrioListen (std::vector<Track>& tracks, const std::string& label, const std::string& audioDir)
@@ -1035,6 +1245,122 @@ void runTrioListen (std::vector<Track>& tracks, const std::string& label, const 
         std::vector<float> dry (tr.x.begin() + (long) from, tr.x.begin() + (long) (from + len));
         poc::writeWav (base + "_original.wav", dry, 1, (int) tr.sr);
         std::printf ("%s: %s, %s, %.1f s\n", base.c_str(), tr.name.c_str(), vc::registerName (tr.reg), (double) len / tr.sr);
+    }
+}
+
+//==============================================================================
+/** KI-018, «robótico»: consonantes completas y voz humana, por separado y juntas, sobre LIVE. Y voces sueltas, reales y del motor. */
+void runHumanListen (std::vector<Track>& tracks, const std::string& label, const std::string& audioDir)
+{
+    std::sort (tracks.begin(), tracks.end(), [] (auto& a, auto& b) { return a.medianF0 < b.medianF0; });
+    const char* tag[3] = { "grave", "media", "aguda" };
+    const size_t pick[3] = { 0, tracks.size() / 2, tracks.size() - 1 };
+    const char* names[4] = { "live", "consonantes", "humana", "ambas" };
+    const float pans[4] = { -0.5f, 0.5f, -0.2f, 0.2f }, timbre[4] = { 1.05f, 0.95f, 0.94f, 1.04f };
+    const int degrees[4] = { 4, 2, -3, -7 };
+    auto energy = [] (const std::vector<float>& y) { double e = 1e-9; for (float s : y) e += (double) s * s; return e; };
+    for (int p = 0; p < 3; ++p)
+    {
+        Track tr = tracks[pick[p]];
+        const auto first = std::find_if (tr.f0.begin(), tr.f0.end(), [] (double f) { return f > 0.0; });
+        const size_t from = (size_t) (std::max (0.0, tr.t[(size_t) (first - tr.f0.begin())] - 0.3) * tr.sr);
+        const size_t len = std::min (tr.x.size() - from, (size_t) (8.0 * tr.sr));
+        const auto key = bestKey (tr);
+        tr.x.resize (from + len);
+        tr.x.resize (from + len + (size_t) (0.2 * tr.sr), 0.0f);
+        const std::vector<float> dry (tr.x.begin() + (long) from, tr.x.begin() + (long) (from + len));
+        const std::string base = audioDir + "/E5C_" + label + "_" + tag[p];
+        std::vector<std::vector<float>> solo (4), mix (4);
+        double worstMs = 0.0;
+        for (int c = 0; c < 4; ++c)
+        {
+            const bool full = c & 1, human = c & 2;
+            vc::LiveEngine e;
+            e.prepare (tr.sr, tr.reg, human ? (int) std::ceil (0.001 * tr.sr) : 0);
+            e.setGate (0.00316f);
+            e.setScale (key);
+            e.setUnvoicedGain (full ? 1.0f : 0.25f);
+            for (int v = 0; v < 4; ++v)
+            {
+                e.setVoice (v, { vc::VoiceMode::Diatonic, 0, degrees[v] });
+                if (human) e.setTimbre (v, timbre[v]);
+            }
+            const size_t delay = (size_t) e.latencySamples();
+            worstMs = std::max (worstMs, 1000.0 * (double) delay / tr.sr);
+            std::vector<float> h[4];
+            for (auto& y : h) y.assign (tr.x.size(), 0.0f);
+            // Afinación propia: deriva lenta (< 1 Hz, 12 cents eficaces) y temblor (unos 5 Hz, 4 cents), distintos en cada voz.
+            std::mt19937 rng (77);
+            std::normal_distribution<double> nd;
+            const int hop = 64;
+            const double dt = hop / tr.sr, kSlow = std::exp (-twoPi * 0.5 * dt), kFast = std::exp (-twoPi * 5.0 * dt);
+            double slow[4] {}, fast[4] {};
+            for (size_t pos = 0; pos < tr.x.size(); pos += (size_t) hop)
+            {
+                float* o[4];
+                for (int v = 0; v < 4; ++v)
+                {
+                    slow[v] = kSlow * slow[v] + std::sqrt (1 - kSlow * kSlow) * nd (rng);
+                    fast[v] = kFast * fast[v] + std::sqrt (1 - kFast * kFast) * nd (rng);
+                    if (human) e.setDetune (v, (float) (0.12 * slow[v] + 0.04 * fast[v]));
+                    o[v] = h[v].data() + pos;
+                }
+                e.process (tr.x.data() + pos, o, (int) std::min ((size_t) hop, tr.x.size() - pos));
+            }
+            solo[(size_t) c].assign (len, 0.0f);
+            mix[(size_t) c].assign (2 * len, 0.0f);
+            for (int v = 0; v < 4; ++v)
+            {
+                const std::vector<float> y (h[v].begin() + (long) (from + delay), h[v].begin() + (long) (from + delay + len));
+                const float g = (float) std::sqrt (energy (dry) / energy (y)), angle = (pans[v] * 0.5f + 0.5f) * 1.5707963f;
+                for (size_t i = 0; i < len; ++i)
+                {
+                    if (v == 1) solo[(size_t) c][i] = 0.8f * g * y[i];
+                    mix[(size_t) c][2 * i] += 0.5f * g * y[i] * std::cos (angle);
+                    mix[(size_t) c][2 * i + 1] += 0.5f * g * y[i] * std::sin (angle);
+                }
+            }
+            for (size_t i = 0; i < 2 * len; ++i) mix[(size_t) c][i] += dry[i / 2];
+        }
+        for (auto* group : { &solo, &mix })
+        {
+            float peak = 1e-6f;
+            for (auto& y : *group)
+            {
+                const float g = (float) std::sqrt (energy ((*group)[0]) / energy (y));
+                for (float& s : y) peak = std::max (peak, std::abs (s *= g));
+            }
+            for (int c = 0; c < 4; ++c)
+            {
+                for (auto& s : (*group)[(size_t) c]) s *= std::min (1.0f, 0.95f / peak);
+                poc::writeWav (base + (group == &solo ? "_tercera_" : "_armonia_") + names[c] + ".wav", (*group)[(size_t) c], group == &solo ? 1 : 2, (int) tr.sr);
+            }
+        }
+        std::printf ("%s: %s, %s, latencia maxima %.1f ms\n", base.c_str(), tr.name.c_str(), vc::registerName (tr.reg), worstMs);
+
+        // Voz suelta: una real que no sale en las otras filas, y la misma voz procesada por LIVE (3ª arriba fija).
+        size_t other = (pick[p] + tracks.size() / 4 + 1) % tracks.size();
+        while (other == pick[0] || other == pick[1] || other == pick[2]) other = (other + 1) % tracks.size();
+        const Track& ot = tracks[other];
+        const auto f2 = std::find_if (ot.f0.begin(), ot.f0.end(), [] (double f) { return f > 0.0; });
+        const size_t a = (size_t) (std::max (0.0, ot.t[(size_t) (f2 - ot.f0.begin())] - 0.3) * ot.sr), m = std::min (ot.x.size() - a, (size_t) (8.0 * ot.sr));
+        std::array<vc::VoiceSetup, 4> fixed;
+        fixed.fill ({ vc::VoiceMode::Fixed, 3, 0 });
+        Track full = ot;
+        full.x.resize (ot.x.size() + 2000, 0.0f);
+        std::vector<float> h[4];
+        const size_t d = (size_t) runTrio (kLive, full, fixed, {}, h);
+        std::vector<float> real (ot.x.begin() + (long) a, ot.x.begin() + (long) (a + m)), made (h[0].begin() + (long) (a + d), h[0].begin() + (long) (a + d + m));
+        const double target = 0.08 * 0.08 * (double) m;
+        for (auto* y : { &real, &made })
+        {
+            float g = (float) std::sqrt (target / energy (*y)), peak = 1e-6f;
+            for (float s : *y) peak = std::max (peak, std::abs (s));
+            g = std::min (g, 0.95f / peak);
+            for (auto& s : *y) s *= g;
+            poc::writeWav (base + (y == &real ? "_suelta_real.wav" : "_suelta_motor.wav"), *y, 1, (int) ot.sr);
+        }
+        std::printf ("  suelta: %s\n", ot.name.c_str());
     }
 }
 
@@ -1283,6 +1609,26 @@ int main (int argc, char** argv)
     if (argc > 4 && std::string (argv[4]) == "escucha3")
     {
         runTrioListen (tracks, label, audioDir);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "metal")
+    {
+        runMetal (tracks);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "cortes")
+    {
+        runCuts (tracks);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "humana")
+    {
+        runHumanListen (tracks, label, audioDir);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "melismas")
+    {
+        runRuns (tracks);
         return 0;
     }
     if (argc > 4 && std::string (argv[4]) == "trio")
