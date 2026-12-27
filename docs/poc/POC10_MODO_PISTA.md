@@ -134,7 +134,22 @@ Una etapa propia, por bloques. Cada bloque termina con algo que el usuario puede
 
 **Límites conocidos:** no funciona en la Standalone (no hay canción que seguir); las voces en modo MIDI callan hasta P5; si cambia el tempo después de capturar, hay que volver a capturar.
 
-**Falta en Ableton:** posición y bucles reales, exportar, cerrar y reabrir el proyecto, deshacer, y si admite arrastrar clips a la ventana.
+### Prueba en Ableton Live 12.4.5 (0.6.0, 27-12-2026)
+Proyecto propio en `data/ableton_prueba/pista/` (fuera de git): 16 s de notas sintéticas y 15 s de voz real, a 48 kHz y 120 bpm, en STEMS, con intervalos +7, +4, −5 y −12.
+
+| Prueba | Resultado |
+|---|---|
+| Capturar | el bucle de la canción cierra la captura; 0:32 y 44 notas |
+| Exportar por pistas | voces a 0 ms de la lead; error p95 de 2 cents en las notas sintéticas y de 26 a 28 en la voz real |
+| Original de la pista | en silencio, como debe con «Incluir la voz original» apagado |
+| Bucle de 3,5 s grabado en tiempo real | 0 muestras de desfase; uniones de 3 a 10 ms, con escalones menores que los de la propia voz; fuera de ellas, igual que lo exportado (−108 dB o mejor) |
+| Guardar, cerrar, reabrir y exportar | mismas voces: H2 a H4, −92 dB o mejor; H1, −44 dB, por el redondeo a 24 bits al guardar |
+| Tamaño del proyecto | 1,1 MB con 32 s de voz |
+| Deshacer un ajuste | vuelve el valor y se conserva la voz |
+| Deshacer «Quitar voz» | **no funcionaba**: Live deshace otra cosa. Corregido en 0.6.1 con «Recuperar voz» (KI-023) |
+| Arrastrar un clip de Live a la ventana | funciona; se coloca en el cursor |
+
+**Sin probar en Ableton:** el botón «Recuperar voz», saltos con clic de ratón durante la reproducción, clips con warp arrastrados (se espera que llegue el archivo original, sin el warp), arrastrar desde el explorador y otras frecuencias de muestreo.
 
 ## Sin probar todavía
 Editor de notas, mover tiempos, varias voces a la vez y la voz del propio usuario.

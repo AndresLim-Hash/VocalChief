@@ -40,7 +40,9 @@ public:
     void stopCapture();                  // termina la captura (o la anula si no ha empezado)
     void loadFile (const juce::File&, double startSeconds);
     void setStart (double seconds);
-    void clear();
+    void clear();                        // quita la voz; se puede recuperar mientras el plugin siga abierto
+    void recover();                      // devuelve la última voz quitada
+    bool canRecover() const noexcept { return removed.getSize() > 0; }
     void save (juce::MemoryBlock& dest) const;                 // añade la voz al final; nada si no hay
     void restore (const void* data, size_t size);              // vacío: quita la voz
     bool takeChanged() noexcept { return changed.exchange (false); } // hay algo nuevo que guardar en el proyecto
@@ -87,6 +89,7 @@ private:
     bool upToDate() const;
 
     std::function<Settings()> read;
+    juce::MemoryBlock removed;                         // solo el hilo de mensajes
     std::atomic<double> rate { 48000.0 };
 
     juce::SpinLock captureLock;                        // el audio solo lo intenta; los demás lo tienen un instante

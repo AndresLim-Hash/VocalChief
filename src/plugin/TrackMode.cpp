@@ -137,6 +137,11 @@ void TrackMode::setStart (double seconds)
 
 void TrackMode::clear()
 {
+    // El deshacer del host no ve esta voz (no es un parámetro): se guarda aquí para poder recuperarla.
+    juce::MemoryBlock now;
+    save (now);
+    if (now.getSize() > 0)
+        removed = std::move (now);
     stopCapture();
     {
         const juce::ScopedLock sl (inputLock);
@@ -146,6 +151,16 @@ void TrackMode::clear()
     trouble = 0;
     cancel = true;
     notify();
+}
+
+void TrackMode::recover()
+{
+    if (! canRecover())
+        return;
+    restore (removed.getData(), removed.getSize());
+    removed.reset();
+    trouble = 0;
+    changed = true;
 }
 
 void TrackMode::save (juce::MemoryBlock& dest) const

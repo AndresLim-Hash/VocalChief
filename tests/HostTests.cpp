@@ -732,6 +732,16 @@ void testTrackState()
     juce::MemoryBlock empty;
     p->getStateInformation (empty);
     check (empty.getSize() < 20000 && p->track.overview() == nullptr, "Proyecto: al quitar la voz deja de guardarse");
+    p->track.takeChanged();
+    p->track.recover();
+    p->track.waitUntilReady (20000);
+    juce::MemoryBlock again;
+    p->getStateInformation (again);
+    check (again.getSize() == saved.getSize() && p->track.overview() != nullptr && p->track.takeChanged() && ! p->track.canRecover(), "Proyecto: la voz quitada se recupera entera y se vuelve a guardar");
+    p->track.clear();
+    p->track.recover(); // sin esperar: el hilo de trabajo aún no ha atendido la retirada
+    p->track.waitUntilReady (20000);
+    check (p->track.overview() != nullptr && p->track.status() == vc::TrackMode::Status::Ready, "Proyecto: quitar y recuperar seguido no pierde la voz");
     p->setStateInformation (saved.getData(), (int) saved.getSize());
     p->track.waitUntilReady (20000);
     p->setStateInformation (empty.getData(), (int) empty.getSize());

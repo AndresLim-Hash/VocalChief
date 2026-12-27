@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.1] 27-12-2026: Pista probada en Ableton
+- La 0.6.0 se probó en Ableton Live 12.4.5: captura, bucles, exportar, cerrar y reabrir, deshacer y arrastrar un clip (`docs/poc/POC10_MODO_PISTA.md`).
+- «Quitar voz» pasa a «Recuperar voz» después de quitarla: el Ctrl+Z de Live no la devuelve (KI-023).
+- VcHostTests: 103 comprobaciones. Instalada; «Recuperar voz» no se ha probado dentro de Ableton.
+
 ## [0.6.0] 27-12-2026: modo Pista (D-079, D-080)
 - Selector LIVE / Pista. En Pista, el plugin captura la voz de la pista (o se arrastra un audio), encuentra las notas y la hace cantar hasta cuatro armonías, sin latencia.
 - Controles nuevos: afinación dura, variación propia e incluir la voz original.

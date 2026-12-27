@@ -94,7 +94,10 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
         else processor.track.arm();
     });
     button (placeButton, "Colocar en el cursor", [this] { processor.track.setStart (processor.songSeconds()); });
-    button (clearButton, "Quitar voz", [this] { processor.track.clear(); });
+    button (clearButton, "Quitar voz", [this] {
+        if (processor.track.overview() != nullptr) processor.track.clear();
+        else                                       processor.track.recover();
+    });
     for (int v = 0; v < vc::numVoices; ++v)
     {
         auto& s = strips[(size_t) v];
@@ -158,7 +161,9 @@ void VocalChiefEditor::timerCallback()
     captureButton.setButtonText (s == vc::TrackMode::Status::Armed ? "Cancelar" : busy ? "Terminar captura" : has ? "Capturar de nuevo" : "Capturar");
     captureButton.setColour (juce::TextButton::buttonColourId, busy ? Theme::danger.darker (0.4f) : Theme::well);
     placeButton.setEnabled (has && ! busy);
-    clearButton.setEnabled (has && ! busy);
+    const bool recoverable = ! has && processor.track.canRecover();
+    clearButton.setButtonText (recoverable ? "Recuperar voz" : "Quitar voz");
+    clearButton.setEnabled ((has || recoverable) && ! busy);
     repaint();
 }
 
