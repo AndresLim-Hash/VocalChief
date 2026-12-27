@@ -1,5 +1,11 @@
 # Changelog
 
+## [Sin versión] 27-12-2026: tonalidad de Live (rama `master-link`)
+- «Tonalidad de Live»: sigue la escala de Ableton a través del dispositivo MASTER LINK, en LIVE y en Pista. Desactivada por defecto.
+- Admite cualquier escala de 7 notas; las demás pasan a mayor o menor natural según su tercera.
+- Sin señal mantiene la última escala, que se guarda con el proyecto. Con la escala de Live apagada, manda la elegida a mano.
+- VcHostTests: 115 comprobaciones. Sin probar en Ableton.
+
 ## [0.6.1] 27-12-2026: Pista probada en Ableton
 - La 0.6.0 se probó en Ableton Live 12.4.5: captura, bucles, exportar, cerrar y reabrir, deshacer y arrastrar un clip (`docs/poc/POC10_MODO_PISTA.md`).
 - «Quitar voz» pasa a «Recuperar voz» después de quitarla: el Ctrl+Z de Live no la devuelve (KI-023).

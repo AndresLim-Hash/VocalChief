@@ -21,8 +21,8 @@ public:
 
     struct Settings
     {
-        bool enabled = false, minor = false;
-        int key = 0;
+        bool enabled = false;
+        harmony::Scale scale = harmony::Scale::major (0);
         float hardness = 0.0f, variation = 0.0f; // 0-1
         std::array<VoiceSetup, (size_t) numVoices> voices {};
         bool operator== (const Settings&) const;

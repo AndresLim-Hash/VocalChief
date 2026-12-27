@@ -808,6 +808,77 @@ void testTrackFile()
     check (closing < 1000.0, "Cerrar el plugin a mitad del cálculo tarda "_u + juce::String (closing, 0) + " ms");
 }
 
+/** Un paquete /ml/key como los de MASTER LINK. */
+bool sendKey (masterlink::Receiver& r, int mode, int root, int mask)
+{
+    juce::MemoryOutputStream m;
+    auto text = [&] (const char* s) { m.writeString (s); while (m.getDataSize() % 4 != 0) m.writeByte (0); };
+    text ("/ml/key");
+    text (",iiiiis");
+    for (int v : { 1, 7, mode, root, mask }) m.writeIntBigEndian (v);
+    text ("x");
+    return r.handle (static_cast<const char*> (m.getData()), m.getDataSize());
+}
+
+/** Tonalidad de Live a través de MASTER LINK. Los paquetes se entregan al receptor sin pasar por la red. */
+void testMasterLink()
+{
+    using Live = VocalChiefProcessor::LiveKey;
+    constexpr int major = 0b101010110101, minor = 0b010110101101, harmonic = 0b100110101101, pentaMinor = 0b010010101001;
+    const auto la3 = steady (1.0, hz (57));
+    auto p = make (15);
+    set (*p, "natural", 0.0f);
+    set (*p, "outputMode", 1);
+    check (p->liveKeyStatus() == Live::Off && sendKey (*p->link, 1, 9, major), "MASTER LINK: llega la escala");
+    checkVoices (*p, run (*p, la3, { block }), { 64, 60, 52, 45 }, "MASTER LINK: sin pedirla, manda la elegida a mano (Do mayor)");
+    set (*p, "keyFromLive", 1.0f);
+    sendKey (*p->link, 1, 9, major);
+    checkVoices (*p, run (*p, la3, { block }), { 64, 61, 52, 45 }, "MASTER LINK: La mayor de Live, la 3\u00aa es Do#4"_u);
+    sendKey (*p->link, 1, 9, minor);
+    checkVoices (*p, run (*p, la3, { block }), { 64, 60, 52, 45 }, "MASTER LINK: Live pasa a La menor, la 3\u00aa es Do4"_u);
+    sendKey (*p->link, 0, 9, major);
+    check (p->liveKeyStatus() == Live::ScaleModeOff && p->scaleInUse() == vc::harmony::Scale::major (0), "MASTER LINK: con la escala de Live apagada, la elegida a mano");
+    const auto h = VocalChiefProcessor::scaleFromLive (9, harmonic);
+    check (h.contains (8) && ! h.contains (7) && h.contains (0), "MASTER LINK: la menor arm\u00f3nica llega con su sensible"_u);
+    check (VocalChiefProcessor::scaleFromLive (9, pentaMinor) == vc::harmony::Scale::naturalMinor (9), "MASTER LINK: la pentat\u00f3nica menor usa la menor"_u);
+
+    juce::MemoryBlock saved, old;
+    sendKey (*p->link, 1, 2, minor);
+    p->getStateInformation (saved);
+    p.reset(); // se cierra también el receptor: el nuevo nace sin señal
+    p = make (15);
+    check (! p->link->alive() && ! p->link->key().received, "MASTER LINK: el receptor nuevo empieza sin se\u00f1al"_u);
+    set (*p, "keyFromLive", 1.0f);
+    check (p->liveKeyStatus() == Live::NeverHeard && p->scaleInUse() == vc::harmony::Scale::major (0), "MASTER LINK: sin dispositivo, la elegida a mano");
+    p->getStateInformation (old);
+    p->setStateInformation (saved.getData(), (int) saved.getSize());
+    check (p->liveKeyStatus() == Live::NoSignal && p->scaleInUse() == vc::harmony::Scale::naturalMinor (2), "MASTER LINK: al abrir sin se\u00f1al sigue la guardada (Re menor)"_u);
+    p->setStateInformation (old.getData(), (int) old.getSize());
+    check (p->liveKeyStatus() == Live::NeverHeard, "MASTER LINK: otro proyecto no hereda la escala");
+
+    // Modo Pista: al cambiar la escala de Live se recalculan las voces.
+    p.reset();
+    FakeHead head;
+    const auto song = testSong();
+    p = makeTrack (head);
+    set (*p, "h1Mode", 2.0f);
+    set (*p, "h1Degrees", (float) (2 - VocalChiefProcessor::firstDegree)); // 3ª arriba
+    set (*p, "keyFromLive", 1.0f);
+    sendKey (*p->link, 1, 9, minor);
+    p->track.arm();
+    stopSong (*p, head);
+    playSong (*p, head, song, 0, (int) song.size());
+    stopSong (*p, head);
+    bool ready = p->track.waitUntilReady (20000);
+    const float before = noteIn (playSong (*p, head, song, 0, (int) song.size()), 0.7, 1.4);
+    stopSong (*p, head);
+    sendKey (*p->link, 1, 9, major);
+    ready = p->track.waitUntilReady (20000) && ready;
+    const float after = noteIn (playSong (*p, head, song, 0, (int) song.size()), 0.7, 1.4);
+    check (ready && std::abs (before - 60.0f) < 0.15f && std::abs (after - 61.0f) < 0.15f,
+           "MASTER LINK en Pista: de La menor a La mayor, " + juce::String (before, 2) + " a " + juce::String (after, 2));
+}
+
 /** Variación natural: acotada, distinta en cada voz y sin efecto con una sola voz encendida. */
 void testNatural()
 {
@@ -1054,6 +1125,11 @@ int main (int argc, char** argv)
         set (*p, "h4Mode", 1);
         juce::MidiBuffer midi;
         midi.addEvent (juce::MidiMessage::noteOn (1, 53, (juce::uint8) 100), 0);
+        if (argc > 3) // «live»: siguiendo la escala de Ableton
+        {
+            set (*p, "keyFromLive", 1.0f);
+            sendKey (*p->link, 1, 9, 0b010110101101);
+        }
         run (*p, steady (0.5, hz (57)), { block }, midi);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
@@ -1087,7 +1163,7 @@ int main (int argc, char** argv)
     }
     std::printf ("VcHostTests: modos LIVE y Pista\n\n");
     for (auto* test : { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems,
-                        testClicks, testBypass, testNatural, testTrackMode, testTrackPlugin, testTrackState, testTrackFile, testRunsAndClarity, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
+                        testClicks, testBypass, testNatural, testTrackMode, testTrackPlugin, testTrackState, testTrackFile, testRunsAndClarity, testChunking, testRates, testMasterLink, testCpu, testNoAllocations, testState, testOddBlocks })
         test();
     std::printf ("\n%d correctas, %d fallos\n", passes, failures);
     return failures == 0 ? 0 : 1;

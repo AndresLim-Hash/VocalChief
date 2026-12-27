@@ -40,7 +40,7 @@ private:
     VocalChiefProcessor& processor;
     Choice engineMode, key, scale, reg, midiMode, output;
     Fader leadLevel, gate, consonants, glide, natural, hardness, variation;
-    Toggle align, trackLead;
+    Toggle align, trackLead, keyFromLive;
     juce::TextButton captureButton, placeButton, clearButton;
     bool dragging = false;
     std::array<Strip, vc::numVoices> strips;

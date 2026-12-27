@@ -53,6 +53,7 @@ void row (juce::Graphics& g, juce::Rectangle<int>& area, const juce::String& nam
     g.drawText (value, line, juce::Justification::centredLeft);
 }
 
+juce::String u8Text (const char* s) { return juce::String::fromUTF8 (s); }
 juce::String noteName (int n) { return n < 0 ? juce::String (juce::String::fromUTF8 ("—")) : juce::MidiMessage::getMidiNoteName (n, true, true, 4); }
 }
 
@@ -80,6 +81,7 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
     };
     toggle (align, "Alinear lead con las armonías", "alignLead");
     toggle (trackLead, "Incluir la voz original", "trackLead");
+    toggle (keyFromLive, "Tonalidad de Live", "keyFromLive");
     auto button = [this] (juce::TextButton& b, const char* text, std::function<void()> f) {
         b.setButtonText (juce::String::fromUTF8 (text));
         b.setColour (juce::TextButton::buttonColourId, Theme::well);
@@ -150,6 +152,14 @@ void VocalChiefEditor::timerCallback()
         s.semitones.box.setVisible (mode == (int) vc::VoiceMode::Fixed);
         s.degrees.box.setVisible (mode == (int) vc::VoiceMode::Diatonic);
     }
+    using Live = VocalChiefProcessor::LiveKey;
+    const auto live = processor.liveKeyStatus();
+    const bool fromLive = live == Live::Following || live == Live::NoSignal;
+    key.box.setVisible (! fromLive);
+    scale.box.setVisible (! fromLive);
+    keyFromLive.box.setButtonText (u8Text (live == Live::NeverHeard ? "Tonalidad de Live: falta MASTER LINK"
+                                           : live == Live::ScaleModeOff ? "Tonalidad de Live: escala apagada en Live"
+                                           : live == Live::NoSignal ? "Tonalidad de Live: sin señal, sigue la última" : "Tonalidad de Live"));
     // Y cada motor, solo los suyos.
     const bool tracking = processor.trackMode();
     for (auto* c : std::initializer_list<juce::Component*> { &reg.box, &midiMode.box, &gate.box, &consonants.box, &glide.box, &natural.box, &align.box })
@@ -197,6 +207,7 @@ void VocalChiefEditor::resized()
     natural.box.setBounds (cell (385, 4));
     align.box.setBounds (28, 556, 250, 24);
     engineMode.box.setBounds (300, 18, 146, 26);
+    keyFromLive.box.setBounds (106, 414, 330, 22);
     trackLead.box.setBounds (28, 556, 250, 24);
     hardness.box.setBounds (cell (385, 1));
     variation.box.setBounds (cell (385, 2));
@@ -314,6 +325,19 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         }
         if (i < 4) g.drawText (left[i], 32, 440 + i * 29, 78, 24, juce::Justification::centredLeft);
         g.drawText (right[i], 299, 440 + i * 29, 86, 24, juce::Justification::centredLeft);
+    }
+    if (! key.box.isVisible())
+    {
+        const auto inUse = processor.scaleInUse();
+        const auto known = [&] (const vc::harmony::Scale& s) { return s == inUse; };
+        const auto name = known (vc::harmony::Scale::major (inUse.tonic)) ? juce::String ("mayor")
+                        : known (vc::harmony::Scale::naturalMinor (inUse.tonic)) ? juce::String ("menor")
+                        : processor.link->alive() ? u8 (processor.link->info().scaleName.c_str()) : juce::String ("escala de Live");
+        g.setColour (processor.link->alive() ? Theme::good : Theme::warning);
+        g.setFont (Theme::font (13.0f, true));
+        g.drawFittedText (key.box.getItemText (inUse.tonic) + " " + name, 110, 440, 165, 24, juce::Justification::centredLeft, 1);
+        g.setFont (Theme::font (12.0f));
+        g.setColour (Theme::dim);
     }
     auto help = juce::Rectangle<int> (580, 440, 286, 140);
     if (tracking)

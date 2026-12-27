@@ -41,6 +41,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     real ("glide", "Glide", 0.0f, 300.0f, 1.0f, 30.0f, "ms");
     choice ("key", "Tonalidad", { "Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si" }, 0);
     choice ("scale", "Escala", { "Mayor", "Menor" }, 0);
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "keyFromLive", 1 }, "Tonalidad de Live", false));
     choice ("midiMode", "MIDI directo", { "Canales 1-4", "Un canal por altura" }, 1);
 
     // Por defecto: 5ª y 3ª por encima, 4ª y 8ª por debajo, abiertas en el estéreo.
@@ -89,6 +90,7 @@ VocalChiefProcessor::VocalChiefProcessor()
     glideParam = get ("glide");
     keyParam = get ("key");
     scaleParam = get ("scale");
+    keyFromLiveParam = get ("keyFromLive");
     for (int v = 0; v < vc::numVoices; ++v)
     {
         const juce::String id = "h" + juce::String (v + 1);
@@ -146,14 +148,57 @@ vc::TrackMode::Settings VocalChiefProcessor::trackSettings() const
 {
     vc::TrackMode::Settings s;
     s.enabled = trackMode();
-    s.key = juce::roundToInt (keyParam->load());
-    s.minor = scaleParam->load() > 0.5f;
+    s.scale = scaleInUse();
     s.hardness = hardnessParam->load() * 0.01f;
     s.variation = variationParam->load() * 0.01f;
     for (size_t v = 0; v < s.voices.size(); ++v)
         s.voices[v] = { (vc::VoiceMode) juce::roundToInt (voiceParams[v].mode->load()), juce::roundToInt (voiceParams[v].semitones->load()),
                         juce::roundToInt (voiceParams[v].degrees->load()) + firstDegree };
     return s;
+}
+
+masterlink::Key VocalChiefProcessor::liveKey() const noexcept
+{
+    if (link->alive())
+        if (const auto k = link->key(); k.received)
+        {
+            heldKey = 1 | (k.scaleMode ? 2 : 0) | (k.root << 4) | (k.mask << 8);
+            return k;
+        }
+    const int h = heldKey.load();
+    return { (h & 1) != 0, (h & 2) != 0, (h >> 4) & 15, (h >> 8) & 0xfff };
+}
+
+VocalChiefProcessor::LiveKey VocalChiefProcessor::liveKeyStatus() const noexcept
+{
+    if (keyFromLiveParam->load() < 0.5f)
+        return LiveKey::Off;
+    const auto k = liveKey();
+    if (! k.received)  return LiveKey::NeverHeard;
+    if (! k.scaleMode) return LiveKey::ScaleModeOff;
+    return link->alive() ? LiveKey::Following : LiveKey::NoSignal;
+}
+
+vc::harmony::Scale VocalChiefProcessor::scaleFromLive (int root, int mask) noexcept
+{
+    using vc::harmony::Scale;
+    int notes = 0;
+    for (int i = 0; i < 12; ++i)
+        notes += (mask >> i) & 1;
+    if (notes == 7)
+        return { root, vc::harmony::rotate ((vc::harmony::PcMask) mask, root) };
+    const bool minorThird = (mask & (1 << 3)) != 0, majorThird = (mask & (1 << 4)) != 0;
+    return minorThird && ! majorThird ? Scale::naturalMinor (root) : Scale::major (root);
+}
+
+vc::harmony::Scale VocalChiefProcessor::scaleInUse() const noexcept
+{
+    using vc::harmony::Scale;
+    if (keyFromLiveParam->load() > 0.5f)
+        if (const auto k = liveKey(); k.received && k.scaleMode)
+            return scaleFromLive (k.root, k.mask);
+    const int key = juce::roundToInt (keyParam->load());
+    return scaleParam->load() < 0.5f ? Scale::major (key) : Scale::naturalMinor (key);
 }
 
 void VocalChiefProcessor::timerCallback()
@@ -301,8 +346,7 @@ void VocalChiefProcessor::readParameters (bool bypassed)
     engine.setUnvoicedGain (consonantsParam->load() * 0.01f);
     engine.setNatural (naturalParam->load() * 0.01f);
     engine.setGlide (glideParam->load());
-    const int key = juce::roundToInt (keyParam->load());
-    engine.setScale (scaleParam->load() < 0.5f ? vc::harmony::Scale::major (key) : vc::harmony::Scale::naturalMinor (key));
+    engine.setScale (scaleInUse());
 
     const bool wantStems = outputModeParam->load() > 0.5f;
     const bool stems = wantStems && auxActive > 0;
@@ -503,6 +547,8 @@ void VocalChiefProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto tree = state.copyState();
     tree.setProperty ("stateVersion", 2, nullptr);
+    juce::ignoreUnused (liveKey()); // pone al día heldKey
+    tree.setProperty ("liveKey", heldKey.load(), nullptr);
     // JUCE deja sin valor los parámetros que siguen en el de fábrica: se escriben todos, para que cambiar un valor de
     // fábrica en otra versión no altere los proyectos guardados (KI-021).
     for (auto child : tree)
@@ -518,6 +564,9 @@ void VocalChiefProcessor::setStateInformation (const void* data, int size)
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (state.state.getType()))
         {
+            const int live = xml->getIntAttribute ("liveKey", 0);
+            const bool sane = (live & 1) != 0 && ((live >> 4) & 15) < 12 && ((live >> 8) & 1) != 0 && (live >> 20) == 0;
+            heldKey = sane ? live : 0;
             state.replaceState (juce::ValueTree::fromXml (*xml));
             // Formato de copyXmlToBinary: 8 bytes de cabecera, el texto y un cero.
             const size_t used = 9 + (size_t) juce::ByteOrder::littleEndianInt (static_cast<const char*> (data) + 4);

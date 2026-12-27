@@ -59,7 +59,7 @@ struct Worker : juce::Thread
 
 bool TrackMode::Settings::operator== (const Settings& o) const
 {
-    if (enabled != o.enabled || minor != o.minor || key != o.key || hardness != o.hardness || variation != o.variation)
+    if (enabled != o.enabled || ! (scale == o.scale) || hardness != o.hardness || variation != o.variation)
         return false;
     for (size_t v = 0; v < voices.size(); ++v)
         if (voices[v].mode != o.voices[v].mode || voices[v].semitones != o.voices[v].semitones || voices[v].degrees != o.voices[v].degrees)
@@ -456,7 +456,7 @@ void TrackMode::renderVoices (const Settings& s)
     const double to = rate.load();
     const auto* old = current.load();
     const bool sameSource = old != nullptr && renderedRate == to;
-    const auto scale = s.minor ? harmony::Scale::naturalMinor (s.key) : harmony::Scale::major (s.key);
+    const auto scale = s.scale;
     auto next = std::make_unique<Rendered>();
     next->settings = s;
     next->start = std::llround (start * to);
@@ -484,7 +484,7 @@ void TrackMode::renderVoices (const Settings& s)
         {
             const auto& a = s.voices[v];
             const auto& b = old->settings.voices[v];
-            const bool sameKey = a.mode == VoiceMode::Fixed || (s.key == old->settings.key && s.minor == old->settings.minor);
+            const bool sameKey = a.mode == VoiceMode::Fixed || s.scale == old->settings.scale;
             if (sameKey && a.mode == b.mode && a.semitones == b.semitones && a.degrees == b.degrees && s.hardness == old->settings.hardness
                 && s.variation == old->settings.variation && old->voice[v] != nullptr)
             {

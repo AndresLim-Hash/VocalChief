@@ -5,6 +5,7 @@
 
 #include "../core/engine/LiveEngine.h"
 #include "TrackMode.h"
+#include "../link/MasterLink.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
@@ -72,15 +73,28 @@ public:
 
     juce::AudioProcessorValueTreeState state;
     vc::Telemetry telemetry;
+    const std::shared_ptr<masterlink::Receiver> link = masterlink::Receiver::shared();  // antes que `track`: su hilo lo usa
     vc::TrackMode track;                                  // después de `state`: su hilo lee los parámetros
 
     bool trackMode() const { return modeParam->load() > 0.5f; }
     /** Posición de la canción en segundos (la última conocida). */
     double songSeconds() const { return (double) telemetry.sample.load() / std::max (1.0, getSampleRate()); }
 
+    //== Tonalidad de Live, a través de MASTER LINK
+    enum class LiveKey { Off, Following, NoSignal, NeverHeard, ScaleModeOff };
+    /** NoSignal: se sigue usando la última escala recibida, que se guarda con el proyecto (así exportar no depende de la señal). */
+    LiveKey liveKeyStatus() const noexcept;
+    /** La escala que se usa: la de Live si se ha pedido y se conoce; si no, la elegida a mano. También desde el hilo de audio. */
+    vc::harmony::Scale scaleInUse() const noexcept;
+    /** La escala de Live en la forma que usa la armonía. Los intervalos (3ª, 5ª...) son de escalas de 7 notas: las demás
+        (pentatónicas, blues...) pasan a la mayor o a la menor natural, según su tercera. `mask`: relativa a la tónica. */
+    static vc::harmony::Scale scaleFromLive (int root, int mask) noexcept;
+
     static constexpr int firstDegree = -9;               // índice 0 del parámetro de grados
 
 private:
+    masterlink::Key liveKey() const noexcept;
+    mutable std::atomic<int> heldKey { 0 };              // última escala de Live: 1 | modo << 1 | tónica << 4 | máscara << 8; 0 = ninguna
     void timerCallback() override;
     vc::TrackMode::Settings trackSettings() const;
     struct Setup { int reg = 1; bool align = false; };
@@ -122,7 +136,7 @@ private:
     std::atomic<float>*modeParam = nullptr, *trackLeadParam = nullptr, *hardnessParam = nullptr, *variationParam = nullptr;
     std::atomic<float>*outputModeParam = nullptr, *midiModeParam = nullptr, *registerParam = nullptr, *alignParam = nullptr,
         *leadLevelParam = nullptr, *gateParam = nullptr, *consonantsParam = nullptr, *naturalParam = nullptr, *glideParam = nullptr, *keyParam = nullptr,
-        *scaleParam = nullptr;
+        *scaleParam = nullptr, *keyFromLiveParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefProcessor)
 };

@@ -54,6 +54,7 @@ juce_add_plugin(VocalChief
 set(VC_PLUGIN_SOURCES
     src/plugin/PluginProcessor.cpp
     src/plugin/TrackMode.cpp
+    src/link/MasterLink.cpp
     src/ui/PluginEditor.cpp)
 
 set(VC_JUCE_DEFS
