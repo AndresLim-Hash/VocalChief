@@ -151,7 +151,7 @@ Proyecto propio en `data/ableton_prueba/pista/` (fuera de git): 16 s de notas si
 
 **Sin probar en Ableton:** el botón «Recuperar voz», saltos con clic de ratón durante la reproducción, clips con warp arrastrados (se espera que llegue el archivo original, sin el warp), arrastrar desde el explorador y otras frecuencias de muestreo.
 
-## P3. Editor de notas (0.7.0, 27-12-2026; falta Ableton y la prueba del usuario)
+## P3. Editor de notas (0.7.0, 27-12-2026; falta la prueba del usuario)
 `src/ui/NoteEditor.*` y `src/plugin/TrackMode.*`. Se abre con «Editar notas», arriba, y ocupa la ventana.
 
 - **Capas:** «Voz» muestra las notas cantadas y sirve para corregir las mal detectadas: sus cambios valen para todas las armonías. H1 a H4 muestran lo que canta cada una, con la voz de fondo.
@@ -170,6 +170,23 @@ Proyecto propio en `data/ableton_prueba/pista/` (fuera de git): 16 s de notas si
 | VcHostTests | 128 de 128; 25 del editor |
 
 **Límites:** no hay escucha de la nota al arrastrarla (se oye al reproducir la canción). El sonido de los retoques extremos (saltos grandes, vibrato al 200 %, timbre a ±6) no se ha escuchado.
+
+### Prueba en Ableton Live 12.4.5 (0.7.0, 27-12-2026)
+`P4_editor.als`, copia del proyecto de la 0.6.0; se exportó sin retoques, con ellos y tras cerrar y reabrir.
+
+| Prueba | Resultado |
+|---|---|
+| Abrir un proyecto de la 0.6.0 | conserva la voz y muestra sus notas |
+| Mover (+2), cortar y bajar media nota (−1), corregir la cantada (+1) | altura exacta, a 2 cents o menos; la corregida cambia en las cuatro armonías |
+| Volumen −6 dB, silenciar, vibrato al doble | −6,0 dB; silencio; 12 cents en vez de 6 |
+| Notas y voces sin tocar | iguales que antes (−152 dB) |
+| Ctrl+Z y flechas con el editor abierto | actúan en el plugin |
+| Retocar con la canción en marcha | funciona; la vista sigue al cursor |
+| Guardar, cerrar y reabrir | vuelven todos los retoques; misma altura y vibrato, nivel a ±0,4 dB por ventana |
+
+Al reabrir se calcula la voz entera y no por frases: cambia la fase, y el filtro de tono se vuelve a medir (hasta 0,6 dB por encima de 800 Hz).
+
+Al cerrar, Live avisó de que no podía borrar su carpeta `Preferences\Undo`, en uso por otro proceso. Su registro tiene el mismo aviso el 23-12-2026: no viene de este modo. No se sabe qué proceso la retiene.
 
 ## Sin probar todavía
 Mover tiempos, varias voces a la vez y la voz del propio usuario.
