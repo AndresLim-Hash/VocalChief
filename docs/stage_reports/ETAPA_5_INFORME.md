@@ -50,7 +50,21 @@ A cambio, el error mediano al subir pasa de 1,3–3,4 a 1,9–4,8 cents.
 | Cambios de modo, nota, nivel y salida | sin saltos por encima del reposo |
 | Frecuencias de muestreo | 44,1 a 192 kHz |
 
-**No se ha medido:** la versión 0.5.0 en Ableton u otro DAW, con micrófono real, sesiones largas, RTSan ni el hardware de referencia. Tampoco se ha pasado pluginval.
+**Ableton Live 12, 27-12-2026** (VST3, 48 kHz; audio exportado y medido, con 8 notas sintéticas conocidas y 15 s de voz real):
+
+| Prueba | Resultado |
+|---|---|
+| Set guardado con la versión 0.0.9 | ✅ se abre en STEMS; el resto, valores de fábrica |
+| Diatónico en Do mayor, H1–H4 en cuatro pistas | ✅ las 32 notas, exactas |
+| MIDI, un canal por altura | ✅ cada voz mantiene su nota mientras cambia la lead |
+| Lead | ✅ idéntica a la pista sin plugin, también alineada (226 muestras): 0 de desfase |
+| STEMS con solo H1 y H2 conectadas | ✅ H3 y H4 salen por la principal |
+| Cambios en marcha: modo, tonalidad, nivel y alineación | ✅ la latencia espera a parar |
+| Guardar y reabrir | ✅ |
+| 55 s en bucle | ✅ memoria estable, sin errores en el registro de Live |
+| Encender y apagar el plugin en marcha | ⚠️ salto en 3 de 20 cambios; Live funde en 1 ms (KI-020) |
+
+**No se ha medido:** otros DAW, micrófono real, sesiones largas, RTSan ni el hardware de referencia. Tampoco se ha pasado pluginval.
 
 ## 6. Decisiones adoptadas
 Propuestas, pendientes de tu aprobación:
@@ -73,7 +87,7 @@ Propuestas, pendientes de tu aprobación:
 | Criterio | Estado |
 |---|---|
 | Versión compilable y funcional, VST3 y Standalone | ✅ |
-| Sin clics, discontinuidades ni pérdida de audio | ✅ en pruebas automáticas / ⏳ en el DAW |
+| Sin clics, discontinuidades ni pérdida de audio | ✅ en pruebas automáticas y en Ableton, salvo al conmutar el bypass (KI-020) |
 | Sin bloqueos ni fugas de memoria | ✅ en pruebas automáticas / ⏳ sesiones largas |
 | Calidad «buena» de 3ª a 6ª (RNF-09) | ⏳ tu escucha |
 | Validación del usuario | ⏳ |
@@ -83,4 +97,4 @@ Propuestas, pendientes de tu aprobación:
 ## 10. Próxima etapa
 **Etapa 6: fuentes de control armónico.** MIDI, progresión de acordes y Auto dirigen las voces, con prioridad Manual > MIDI > Progresión > Auto.
 
-Dependencias: tu escucha, la prueba en Ableton y la validación de esta etapa.
+Dependencias: tu escucha y la validación de esta etapa.

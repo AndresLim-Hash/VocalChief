@@ -7,6 +7,7 @@
 - PSOLA: granos alineados con los pulsos en las voces que suben (D-075).
 - VcHostTests reescrito para el motor real: 59 comprobaciones. VcPocReal: modos `lab`, `notas` y `escucha`.
 - Los estados guardados con el esqueleto 0.0.9 conservan solo «Salida» y «MIDI directo».
+- Probado en Ableton Live 12 (27-12-2026): resultados en el informe; KI-020 y KI-021.
 - Informe en `docs/stage_reports/ETAPA_5_INFORME.md`.
 
 ## [Etapa 4] 25-12-2026: pruebas de concepto (validada)
