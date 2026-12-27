@@ -89,7 +89,7 @@ Propuestas, pendientes de tu aprobación:
 | Versión compilable y funcional, VST3 y Standalone | ✅ |
 | Sin clics, discontinuidades ni pérdida de audio | ✅ en pruebas automáticas y en Ableton, salvo al conmutar el bypass (KI-020) |
 | Sin bloqueos ni fugas de memoria | ✅ en pruebas automáticas / ⏳ sesiones largas |
-| Calidad «buena» de 3ª a 6ª (RNF-09) | ⏳ tu escucha |
+| Calidad «buena» de 3ª a 6ª (RNF-09) | ❌ «Regular» en toda la escucha del 27-12-2026, de +3 a +12 (KI-018) |
 | Validación del usuario | ⏳ |
 
 **Fuera de esta etapa:** el botón de solo por voz (RF-OUT-01), los modos cromático y nota de acorde, y las fuentes Progresión y Auto.
@@ -97,4 +97,4 @@ Propuestas, pendientes de tu aprobación:
 ## 10. Próxima etapa
 **Etapa 6: fuentes de control armónico.** MIDI, progresión de acordes y Auto dirigen las voces, con prioridad Manual > MIDI > Progresión > Auto.
 
-Dependencias: tu escucha y la validación de esta etapa.
+Dependencias: decidir qué se hace con la calidad de LIVE (KI-018) y la validación de esta etapa.
