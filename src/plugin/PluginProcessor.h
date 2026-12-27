@@ -109,7 +109,7 @@ private:
     struct VoiceParams { std::atomic<float>*mode, *semitones, *degrees, *level, *pan; };
     std::array<VoiceParams, vc::numVoices> voiceParams {};
     std::atomic<float>*outputModeParam = nullptr, *midiModeParam = nullptr, *registerParam = nullptr, *alignParam = nullptr,
-        *leadLevelParam = nullptr, *gateParam = nullptr, *consonantsParam = nullptr, *glideParam = nullptr, *keyParam = nullptr,
+        *leadLevelParam = nullptr, *gateParam = nullptr, *consonantsParam = nullptr, *naturalParam = nullptr, *glideParam = nullptr, *keyParam = nullptr,
         *scaleParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefProcessor)

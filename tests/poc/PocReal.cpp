@@ -17,7 +17,6 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
-#include <random>
 #include <array>
 #include <chrono>
 #include <thread>
@@ -1320,7 +1319,7 @@ void runHumanListen (std::vector<Track>& tracks, const std::string& label, const
     }
     const char* tag[6] = { "grave1", "grave2", "media1", "media2", "aguda1", "aguda2" };
     const char* names[3] = { "melismas", "clara", "claranatural" };
-    const float pans[4] = { -0.5f, 0.5f, -0.2f, 0.2f }, timbre[4] = { 1.05f, 0.95f, 0.94f, 1.04f };
+    const float pans[4] = { -0.5f, 0.5f, -0.2f, 0.2f };
     const int degrees[4] = { 4, 2, -3, -7 };
     auto energy = [] (const std::vector<float>& y) { double e = 1e-9; for (float s : y) e += (double) s * s; return e; };
     for (size_t p = 0; p < 6; ++p)
@@ -1347,30 +1346,14 @@ void runHumanListen (std::vector<Track>& tracks, const std::string& label, const
             for (int v = 0; v < 4; ++v)
             {
                 e.setVoice (v, { vc::VoiceMode::Diatonic, 0, degrees[v] });
-                if (human) e.setTimbre (v, timbre[v]);
             }
             const size_t delay = (size_t) e.latencySamples();
             worstMs = std::max (worstMs, 1000.0 * (double) delay / tr.sr);
             std::vector<float> h[4];
             for (auto& y : h) y.assign (tr.x.size(), 0.0f);
-            // Afinación propia: deriva lenta (< 1 Hz, 12 cents eficaces) y temblor (unos 5 Hz, 4 cents), distintos en cada voz.
-            std::mt19937 rng (77);
-            std::normal_distribution<double> nd;
-            const int hop = 64;
-            const double dt = hop / tr.sr, kSlow = std::exp (-twoPi * 0.5 * dt), kFast = std::exp (-twoPi * 5.0 * dt);
-            double slow[4] {}, fast[4] {};
-            for (size_t pos = 0; pos < tr.x.size(); pos += (size_t) hop)
-            {
-                float* o[4];
-                for (int v = 0; v < 4; ++v)
-                {
-                    slow[v] = kSlow * slow[v] + std::sqrt (1 - kSlow * kSlow) * nd (rng);
-                    fast[v] = kFast * fast[v] + std::sqrt (1 - kFast * kFast) * nd (rng);
-                    if (human) e.setDetune (v, (float) (0.12 * slow[v] + 0.04 * fast[v]));
-                    o[v] = h[v].data() + pos;
-                }
-                e.process (tr.x.data() + pos, o, (int) std::min ((size_t) hop, tr.x.size() - pos));
-            }
+            e.setNatural (human ? 1.0f : 0.0f);
+            float* o[4] = { h[0].data(), h[1].data(), h[2].data(), h[3].data() };
+            e.process (tr.x.data(), o, (int) tr.x.size());
             solo[(size_t) c].assign (len, 0.0f);
             mix[(size_t) c].assign (2 * len, 0.0f);
             for (int v = 0; v < 4; ++v)

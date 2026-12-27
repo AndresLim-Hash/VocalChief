@@ -34,7 +34,7 @@ private:
 
     VocalChiefProcessor& processor;
     Choice key, scale, reg, midiMode, output;
-    Fader leadLevel, gate, consonants, glide;
+    Fader leadLevel, gate, consonants, glide, natural;
     Toggle align;
     std::array<Strip, vc::numVoices> strips;
 

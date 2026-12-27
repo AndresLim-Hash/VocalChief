@@ -263,6 +263,7 @@ void testLatencyOnlyWhenStopped()
 void testAnalysis()
 {
     auto p = make (0);
+    set (*p, "natural", 0.0f); // aquí se comprueba la nota exacta
     auto state = [&] { return (vc::LeadState) p->telemetry.leadState.load(); };
     run (*p, steady (0.5, hz (57)), { block });
     check (state() == vc::LeadState::Note && p->telemetry.leadNote.load() == 57, "Análisis: La3 sostenido = nota estable La3"_u);
@@ -300,6 +301,7 @@ void testVoiceModes()
     const auto la3 = steady (1.0, hz (57));
     {
         auto p = make (15);
+        set (*p, "natural", 0.0f); // aquí se comprueba la nota exacta
         set (*p, "outputMode", 1);                                 // por defecto: diatónico, Do mayor
         checkVoices (*p, run (*p, la3, { block }), { 64, 60, 52, 45 }, "Diatónico sobre La3 en Do mayor (Mi4 Do4 Mi3 La2)"_u);
         set (*p, "key", 9.0f);                                     // La mayor: la 3ª pasa a Do#
@@ -307,6 +309,7 @@ void testVoiceModes()
     }
     {
         auto p = make (15);
+        set (*p, "natural", 0.0f); // aquí se comprueba la nota exacta
         set (*p, "outputMode", 1);
         allModes (*p, vc::VoiceMode::Fixed);
         checkVoices (*p, run (*p, la3, { block }), { 64, 61, 52, 45 }, "Intervalo fijo +7 +4 −5 −12"_u);
@@ -314,6 +317,7 @@ void testVoiceModes()
     for (int mode = 0; mode < 2; ++mode)
     {
         auto p = make (15);
+        set (*p, "natural", 0.0f); // aquí se comprueba la nota exacta
         set (*p, "outputMode", 1);
         set (*p, "midiMode", (float) mode);
         allModes (*p, vc::VoiceMode::Midi);
@@ -331,6 +335,7 @@ void testVoiceModes()
     {
         // Una sola voz en MIDI: la nota es para ella, no para H1.
         auto p = make (15);
+        set (*p, "natural", 0.0f); // aquí se comprueba la nota exacta
         set (*p, "outputMode", 1);
         set (*p, "h3Mode", 3);
         juce::MidiBuffer midi;
@@ -340,6 +345,7 @@ void testVoiceModes()
     {
         // Nota absoluta: aunque el cantante cambie de nota, la voz MIDI se queda en la suya.
         auto p = make (15);
+        set (*p, "natural", 0.0f); // aquí se comprueba la nota exacta
         set (*p, "outputMode", 1);
         allModes (*p, vc::VoiceMode::Midi);
         juce::MidiBuffer midi;
@@ -376,6 +382,7 @@ void testStems()
     const auto la3 = steady (1.0, hz (57));
     {
         auto p = make (15);
+        set (*p, "natural", 0.0f); // aquí se comprueba la nota exacta
         set (*p, "outputMode", 1);
         const auto out = run (*p, la3, { block });
         float diff = 0.0f;
@@ -386,6 +393,7 @@ void testStems()
     {
         // Solo H1 y H3 conectadas: H2 y H4 tienen que oírse por la principal (KI-017).
         auto p = make (0b0101);
+        set (*p, "natural", 0.0f); // aquí se comprueba la nota exacta
         set (*p, "outputMode", 1);
         const auto out = run (*p, la3, { block });
         std::vector<float> rest ((size_t) out.getNumSamples());
@@ -398,9 +406,11 @@ void testStems()
     }
     {
         auto p = make (0);
+        set (*p, "natural", 0.0f); // aquí se comprueba la nota exacta
         set (*p, "outputMode", 1);
         const auto out = run (*p, la3, { block });
         auto mix = make (0);
+        set (*mix, "natural", 0.0f); // aquí se comprueba la nota exacta
         const auto ref = run (*mix, la3, { block });
         check (p->telemetry.stemsFallback.load() && std::abs (rms (out.getReadPointer (0), 24000, 24000) - rms (ref.getReadPointer (0), 24000, 24000)) < 1.0e-6f,
                "STEMS sin H1-H4 conectadas: suena igual que MIX y se avisa");
@@ -494,7 +504,44 @@ void testBypass()
     check (diff == 0.0f && aux == 0.0f, "En bypass sale la lead original y H1-H4 callan");
 }
 
-/** Motor con seguimiento de melismas y claridad, que el plugin aún no activa (KI-018). */
+/** Variación natural: acotada, distinta en cada voz y sin efecto con una sola voz encendida. */
+void testNatural()
+{
+    const auto x = steady (4.0, hz (57));
+    auto render = [&] (float natural, int voicesOn, std::array<float, 4>& low, std::array<float, 4>& high) {
+        vc::LiveEngine e;
+        e.prepare (sr, vc::Register::Media, vc::LiveEngine::naturalLookahead (sr));
+        e.setNatural (natural);
+        for (int v = 0; v < voicesOn; ++v) e.setVoice (v, { vc::VoiceMode::Fixed, 4, 0 });
+        std::vector<std::vector<float>> out (4, std::vector<float> (x.size()));
+        low.fill (100.0f);
+        high.fill (-100.0f);
+        for (size_t pos = 0; pos + 120 <= x.size(); pos += 120)
+        {
+            float* o[4] = { out[0].data() + pos, out[1].data() + pos, out[2].data() + pos, out[3].data() + pos };
+            e.process (x.data() + pos, o, 120);
+            for (int v = 0; v < 4; ++v)
+            {
+                low[(size_t) v] = std::min (low[(size_t) v], e.voiceDetune (v));
+                high[(size_t) v] = std::max (high[(size_t) v], e.voiceDetune (v));
+            }
+        }
+        return out;
+    };
+    std::array<float, 4> lo, hi, l2, h2;
+    const auto many = render (1.0f, 4, lo, hi), again = render (1.0f, 4, l2, h2);
+    bool bounded = true, moves = true;
+    for (size_t v = 0; v < 4; ++v)
+    {
+        bounded = bounded && lo[v] >= -0.25f && hi[v] <= 0.25f;
+        moves = moves && hi[v] - lo[v] > 0.1f;
+    }
+    check (bounded && moves, "Natural: cada voz se mueve, nunca m\u00e1s de 25 cents"_u);
+    check (many[0] != many[1] && many[1] != many[2] && many == again, "Natural: las voces son distintas entre s\u00ed y el resultado se repite igual"_u);
+    check (render (1.0f, 1, lo, hi)[0] == render (0.0f, 1, l2, h2)[0], "Natural: con una sola voz no cambia nada");
+}
+
+/** Motor con seguimiento de melismas y claridad (KI-018). */
 void testRunsAndClarity()
 {
     // Un segundo de escala Do-Re-Mi-Fa-Sol en notas de 100 ms, medio de La y uno de ruido de fondo a -50 dBFS.
@@ -585,6 +632,7 @@ void testRates()
     for (double rate : { 44100.0, 88200.0, 96000.0, 192000.0 })
     {
         auto p = make (15, false, false, rate);
+        set (*p, "natural", 0.0f); // aquí se comprueba la nota exacta
         set (*p, "outputMode", 1);
         checkVoices (*p, run (*p, steady (1.0, hz (57), rate), { block }), { 64, 60, 52, 45 }, juce::String (rate / 1000.0, 1) + " kHz", rate);
     }
@@ -714,7 +762,7 @@ int main (int argc, char** argv)
     }
     std::printf ("VcHostTests: Etapa 5, modo LIVE\n\n");
     for (auto* test : { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems,
-                        testClicks, testBypass, testRunsAndClarity, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
+                        testClicks, testBypass, testNatural, testRunsAndClarity, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
         test();
     std::printf ("\n%d correctas, %d fallos\n", passes, failures);
     return failures == 0 ? 0 : 1;

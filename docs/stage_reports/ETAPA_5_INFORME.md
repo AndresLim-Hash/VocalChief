@@ -1,6 +1,6 @@
 # INFORME DE ETAPA — Etapa 5: Motor de audio y análisis vocal
 
-Fecha: 25-12-2026 · Versión: 0.5.1 (medidas de Ableton hechas con la 0.5.0) · Estado: **pendiente de validación del usuario**
+Fecha: 25-12-2026 · Versión: 0.5.2 (medidas de Ableton hechas con la 0.5.0) · Estado: **pendiente de validación del usuario**
 
 ## 1. Objetivos iniciales
 Primera versión funcional de VocalChief: recibe la voz, la analiza y canta hasta cuatro armonías en tiempo real, en VST3 y Standalone, sin clics, pérdidas de audio ni bloqueos.
@@ -43,9 +43,9 @@ A cambio, el error mediano al subir pasa de 1,3–3,4 a 1,9–4,8 cents.
 
 | Plugin | Valor |
 |---|---|
-| Pruebas automáticas | 62 de 62 (0.5.1) |
-| CPU con 4 voces | 1,7–2,9 % de un núcleo (límite, 15 %) |
-| Latencia de las armonías | 3,2 ms Aguda, 4,7 ms Media, 7,0 ms Grave (límite, 10 ms) |
+| Pruebas automáticas | 69 de 69 (0.5.2) |
+| CPU con 4 voces | 1,7–2,9 % de un núcleo en la 0.5.0; 3,7–6,0 % en la 0.5.2 (límite, 15 %) |
+| Latencia de las armonías | 4,2 ms Aguda, 5,7 ms Media, 8,0 ms Grave (límite, 10 ms; 0.5.2) |
 | Reservas de memoria al procesar | 0 en 2000 bloques |
 | Cambios de modo, nota, nivel y salida | sin saltos por encima del reposo |
 | Frecuencias de muestreo | 44,1 a 192 kHz |
@@ -89,7 +89,7 @@ Aprobadas por el usuario el 27-12-2026:
 | Versión compilable y funcional, VST3 y Standalone | ✅ |
 | Sin clics, discontinuidades ni pérdida de audio | ✅ en pruebas automáticas y en Ableton, salvo al conmutar el bypass (KI-020) |
 | Sin bloqueos ni fugas de memoria | ✅ en pruebas automáticas / ⏳ sesiones largas |
-| Calidad «buena» de 3ª a 6ª (RNF-09) | ❌ «Regular» en toda la escucha del 27-12-2026, de +3 a +12 (KI-018) |
+| Calidad «buena» de 3ª a 6ª (RNF-09) | ❌ «Regular» con la 0.5.0; «Casi» en las 12 filas con los arreglos de la 0.5.2 (KI-018, D-078) |
 | Validación del usuario | ⏳ |
 
 **Fuera de esta etapa:** el botón de solo por voz (RF-OUT-01), los modos cromático y nota de acorde, y las fuentes Progresión y Auto.

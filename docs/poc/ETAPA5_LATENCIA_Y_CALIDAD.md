@@ -136,4 +136,11 @@ Límite: en los momentos más callados la armonía baja 15-21 dB en 3 pistas, pe
 
 VcHostTests: 66 de 66, 4 de ellas nuevas para melismas y claridad. Ambas siguen desactivadas en el plugin.
 
-**Escucha a ciegas, pendiente:** `poc_audio/ESCUCHAR_E5E.html` (melismas, clara, clara y natural).
+**Escucha a ciegas (27-12-2026):** `poc_audio/ESCUCHAR_E5E.html`, «¿cuál suena más real?»
+
+| | Clara | Clara y natural | Melismas | Iguales |
+|---|---|---|---|---|
+| Una armonía (6 voces) | 4 | 1 | 0 | 1 |
+| Cuatro armonías (6 voces) | 0 | 3 | 1 | 2 |
+
+Las 12 filas siguen en «Casi». Se adopta en la 0.5.2 (D-078): claridad y melismas siempre; variación natural solo con dos o más voces encendidas.

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2] 27-12-2026: armonías más naturales (KI-018, D-078)
+- Melismas: mientras la voz se mueve, la armonía recorre la escala con ella en vez de esperar a la nota.
+- Claridad: consonantes sin golpe grave, agudo repuesto en las notas y puerta según el ruido de fondo.
+- Control «Natural»: afinación (tope de 25 cents) y timbre propios en cada voz, con dos o más encendidas.
+- «Consonantes» al 70 % por defecto. Latencia de las armonías: 1 ms más (máximo, 8,0 ms).
+- VcHostTests: 69 comprobaciones. Sin probar aún en Ableton.
+
 ## [0.5.1] 27-12-2026: correcciones tras Ableton
 - El bypass propio funde las armonías en vez de cortarlas (KI-020); el motor sigue analizando en bypass.
 - El estado guarda siempre todos los valores (KI-021).

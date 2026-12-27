@@ -52,6 +52,9 @@ public:
         notes.prepare (sr / shifter.pitch().hopSize());
         framesPerBlock = std::max (1, (int) (sr / shifter.pitch().hopSize()));
         envStep = (float) (1.0 / (0.010 * sr));
+        const double frame = shifter.pitch().hopSize() / sr;
+        slowKeep = (float) std::exp (-6.2832 * 0.5 * frame);
+        fastKeep = (float) std::exp (-6.2832 * 5.0 * frame);
         gateOpen = (float) (1.0 - std::exp (-1.0 / (0.002 * sr)));
         gateClose = (float) (1.0 - std::exp (-1.0 / (0.020 * sr)));
         reset();
@@ -66,6 +69,11 @@ public:
         gateGain = gateGoal = 0.0f;
         floorBlocks.fill (highestFloor); // baja a su sitio en la primera pausa
         floorFrames = 0;
+        detune.fill (0.0f);
+        slow.fill (0.0f);
+        fast.fill (0.0f);
+        naturalNow = 0.0f;
+        seed = 20271227u;
         leadState = LeadState::Silence;
         for (auto& v : voices)
         {
@@ -103,9 +111,10 @@ public:
         clarity = on;
         shifter.setClarity (on);
     }
-    /** Desafinación propia de la voz, en semitonos, encima de su nota; y su timbre (ver PsolaShifter::setTimbre). */
-    void setDetune (int v, float semitones) noexcept { detune[(size_t) v] = semitones; }
-    void setTimbre (int v, float formantScale) noexcept { shifter.setTimbre (v, formantScale); }
+    /** Variación natural (0-1): afinación que se mueve por su cuenta y timbre propio en cada voz. Con una sola voz encendida
+        no actúa: a solas se prefiere sin ella (escucha del 27-12-2026). Necesita naturalLookahead() en prepare(). */
+    void setNatural (float amount) noexcept { natural = amount; }
+    static int naturalLookahead (double sampleRate) noexcept { return (int) std::ceil (0.001 * sampleRate); }
     void setVoice (int v, const VoiceSetup& s) noexcept { voices[(size_t) v].setup = s; }
 
     /** Nota MIDI de cada voz (-1 = ninguna). Vale desde la muestra siguiente. */
@@ -149,6 +158,7 @@ public:
     const PitchFrame& pitch() const noexcept { return shifter.pitch().frame(); }
     /** Transposición actual de la voz v en semitonos, con el glide aplicado. */
     float voiceShift (int v) const noexcept { return voices[(size_t) v].current; }
+    float voiceDetune (int v) const noexcept { return detune[(size_t) v]; }
     /** Apertura de la puerta de las armonías (0-1), con claridad activada. */
     float harmonyGate() const noexcept { return gateGain; }
     /** Nota que canta la voz v (-1 = callada). */
@@ -226,7 +236,38 @@ private:
         }
         else
             leadState = f.rms >= gate ? LeadState::Unvoiced : LeadState::Silence;
+        updateNatural();
         updateTargets ((float) (1000.0 * shifter.pitch().hopSize() / sr));
+    }
+
+    /** Ruido casi gaussiano de varianza 1: suma de 12 uniformes. */
+    float noise() noexcept
+    {
+        float s = -6.0f;
+        for (int i = 0; i < 12; ++i)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            s += (float) (seed >> 8) * (1.0f / 16777216.0f);
+        }
+        return s;
+    }
+
+    /** Deriva lenta (< 1 Hz, 12 cents eficaces) y temblor (unos 5 Hz, 4 cents), distintos en cada voz. */
+    void updateNatural() noexcept
+    {
+        int used = 0;
+        for (const auto& v : voices)
+            used += v.setup.mode != VoiceMode::Off;
+        const float goal = used > 1 ? natural : 0.0f;
+        naturalNow = std::abs (goal - naturalNow) < 0.001f ? goal : naturalNow + 0.03f * (goal - naturalNow);
+        for (int v = 0; v < numVoices; ++v)
+        {
+            const auto i = (size_t) v;
+            slow[i] = slowKeep * slow[i] + std::sqrt (1.0f - slowKeep * slowKeep) * noise();
+            fast[i] = fastKeep * fast[i] + std::sqrt (1.0f - fastKeep * fastKeep) * noise();
+            detune[i] = naturalNow * std::clamp (0.12f * slow[i] + 0.04f * fast[i], -0.25f, 0.25f);
+            shifter.setTimbre (v, 1.0f + naturalNow * (timbres[v] - 1.0f));
+        }
     }
 
     /** Transposición diatónica para una altura entre dos notas de la escala: el intervalo de cada una cerca de ella y una transición suave en medio. */
@@ -293,7 +334,10 @@ private:
     NoteTracker notes;
     harmony::Scale scale = harmony::Scale::major (0);
     std::array<VoiceState, numVoices> voices {};
-    std::array<float, numVoices> detune {};
+    std::array<float, numVoices> detune {}, slow {}, fast {};
+    static constexpr float timbres[numVoices] = { 1.05f, 0.95f, 0.94f, 1.04f };
+    float natural = 0.0f, naturalNow = 0.0f, slowKeep = 0.0f, fastKeep = 0.0f;
+    unsigned seed = 1;
     double sr = 48000.0;
     float envStep = 0.002f, gate = 0.003f, glideMs = 30.0f, unvoicedGain = 0.25f;
     int lead = -1;

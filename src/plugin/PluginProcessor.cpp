@@ -32,7 +32,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "alignLead", 1 }, "Alinear lead", false));
     real ("leadLevel", "Nivel lead", -60.0f, 6.0f, 0.1f, 0.0f, "dB");
     real ("gate", "Puerta", -70.0f, -30.0f, 1.0f, -50.0f, "dB");
-    real ("consonants", "Consonantes", 0.0f, 100.0f, 1.0f, 25.0f, "%");
+    real ("consonants", "Consonantes", 0.0f, 100.0f, 1.0f, 70.0f, "%");
+    real ("natural", "Natural", 0.0f, 100.0f, 1.0f, 100.0f, "%");
     real ("glide", "Glide", 0.0f, 300.0f, 1.0f, 30.0f, "ms");
     choice ("key", "Tonalidad", { "Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si" }, 0);
     choice ("scale", "Escala", { "Mayor", "Menor" }, 0);
@@ -75,6 +76,7 @@ VocalChiefProcessor::VocalChiefProcessor()
     leadLevelParam = get ("leadLevel");
     gateParam = get ("gate");
     consonantsParam = get ("consonants");
+    naturalParam = get ("natural");
     glideParam = get ("glide");
     keyParam = get ("key");
     scaleParam = get ("scale");
@@ -133,7 +135,12 @@ VocalChiefProcessor::Setup VocalChiefProcessor::requestedSetup() const
 void VocalChiefProcessor::prepareToPlay (double newSampleRate, int)
 {
     for (int r = 0; r < 3; ++r)
-        engines[(size_t) r].prepare (newSampleRate, (vc::Register) r);
+    {
+        // El margen de «Natural» va siempre incluido: así la latencia no depende de ese control.
+        engines[(size_t) r].prepare (newSampleRate, (vc::Register) r, vc::LiveEngine::naturalLookahead (newSampleRate));
+        engines[(size_t) r].setFollowRuns (true);
+        engines[(size_t) r].setClarity (true);
+    }
     leadScratch.setSize (3, chunk, false, true, false);
     voiceScratch.setSize (vc::numVoices, chunk, false, true, false);
     delayLine.setSize (2, vc::maxLatencySamples + 1, false, true, false);
@@ -255,6 +262,7 @@ void VocalChiefProcessor::readParameters (bool bypassed)
     auto& engine = engines[(size_t) currentRegister];
     engine.setGate (juce::Decibels::decibelsToGain (gateParam->load()));
     engine.setUnvoicedGain (consonantsParam->load() * 0.01f);
+    engine.setNatural (naturalParam->load() * 0.01f);
     engine.setGlide (glideParam->load());
     const int key = juce::roundToInt (keyParam->load());
     engine.setScale (scaleParam->load() < 0.5f ? vc::harmony::Scale::major (key) : vc::harmony::Scale::naturalMinor (key));

@@ -67,6 +67,7 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
     addSlider (gate, "gate", Theme::silver);
     addSlider (consonants, "consonants", Theme::silver);
     addSlider (glide, "glide", Theme::silver);
+    addSlider (natural, "natural", Theme::silver);
     align.box.setButtonText (juce::String::fromUTF8 ("Alinear lead con las armonías"));
     align.box.setColour (juce::ToggleButton::textColourId, Theme::text);
     align.box.setColour (juce::ToggleButton::tickColourId, Theme::accent);
@@ -154,7 +155,8 @@ void VocalChiefEditor::resized()
     gate.box.setBounds (cell (385, 1));
     consonants.box.setBounds (cell (385, 2));
     glide.box.setBounds (cell (385, 3));
-    align.box.setBounds (299, 556, 250, 24);
+    natural.box.setBounds (cell (385, 4));
+    align.box.setBounds (28, 556, 250, 24);
 }
 
 void VocalChiefEditor::paint (juce::Graphics& g)
@@ -249,16 +251,17 @@ void VocalChiefEditor::paint (juce::Graphics& g)
     g.setFont (Theme::font (12.0f));
     g.setColour (Theme::dim);
     static const char* left[] = { "Tonalidad", "Tesitura", "MIDI", "Salida" };
-    static const char* right[] = { "Nivel lead", "Puerta", "Consonantes", "Glide" };
-    for (int i = 0; i < 4; ++i)
+    static const char* right[] = { "Nivel lead", "Puerta", "Consonantes", "Glide", "Natural" };
+    for (int i = 0; i < 5; ++i)
     {
-        g.drawText (left[i], 32, 440 + i * 29, 78, 24, juce::Justification::centredLeft);
+        if (i < 4) g.drawText (left[i], 32, 440 + i * 29, 78, 24, juce::Justification::centredLeft);
         g.drawText (right[i], 299, 440 + i * 29, 86, 24, juce::Justification::centredLeft);
     }
     auto help = juce::Rectangle<int> (580, 440, 286, 140);
     g.drawFittedText (u8 ("Diatónico: la voz sigue la tonalidad elegida.\n"
                           "Intervalo fijo: siempre los mismos semitonos.\n"
                           "MIDI: canta la nota que tocas.\n\n"
+                          "Natural: afinación y timbre propios en cada voz, con dos o más encendidas.\n"
                           "Tesitura: elige la más aguda que cubra tu voz. Grave llega a Re2, Media a La2 y Aguda a Mi3."),
-                      help, juce::Justification::topLeft, 8);
+                      help, juce::Justification::topLeft, 9);
 }
