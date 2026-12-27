@@ -428,7 +428,10 @@ std::string restorePath (const std::string& received)
         const auto whole = std::filesystem::u8path (received).wstring();
         std::filesystem::path found;
         if (findFile (std::filesystem::path (whole.substr (0, 2) + L"\\"), whole.substr (2), 40, found))
-            return found.u8string();
+        {
+            const auto text = found.u8string(); // en C++20 es de char8_t
+            return std::string (reinterpret_cast<const char*> (text.data()), text.size());
+        }
     }
     catch (const std::exception&) {} // texto que no es UTF-8, o una unidad que desaparece
     return {};
