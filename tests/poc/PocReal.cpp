@@ -7,7 +7,7 @@
 #include "../../src/core/engine/LiveEngine.h"
 #include "../../src/core/voice/PsolaShifter.h"
 #include "../../src/core/voice/HqShifter.h"
-#include "../../src/core/track/NoteSegmenter.h"
+#include "../../src/core/track/TrackRetuner.h"
 #include "Wav.h"
 #include "WavRead.h"
 
@@ -1580,20 +1580,84 @@ void runTrackLab (const std::vector<Track>& tracks)
     }
 }
 
+/** Las seis voces de la escucha: etiqueta, pista y segundo inicial (duran 8 s). */
+const char* const kPick[6][2] = { { "grave1", "vocadito_26" }, { "grave2", "vocadito_21" }, { "media1", "vocadito_5" }, { "media2", "vocadito_30" }, { "aguda1", "vocadito_6" }, { "aguda2", "vocadito_39" } };
+const double kFrom[6] = { 1.6, 13.1, 0.5, 5.0, 1.9, 12.1 };
+
+/** Qué pasa en cada una de las seis voces: altura perdida a mitad de nota, intervalos y fluctuación rápida del nivel. */
+void runTrackVoices (const std::vector<Track>& tracks)
+{
+    std::array<std::string, 6> rows;
+    std::vector<std::thread> pool;
+    for (int p = 0; p < 6; ++p)
+        pool.emplace_back ([&, p] {
+            const auto& tr = *std::find_if (tracks.begin(), tracks.end(), [&] (auto& t) { return t.name == kPick[p][1]; });
+            const auto key = bestKey (tr);
+            const auto c = vc::track::analyse (tr.x, tr.sr, tr.reg);
+            const auto notes = vc::track::segment (c);
+            const float tune = vc::track::tuning (c);
+            const auto curve = vc::track::shiftCurve (c, notes, [&] (const vc::track::Note& n) { return (float) vc::harmony::diatonic (n.midi, 2, key); });
+            const size_t a = (size_t) (kFrom[p] / c.hop), b = std::min (curve.size() - 9, (size_t) ((kFrom[p] + 8.0) / c.hop));
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto ps = vc::track::render (tr.x, tr.sr, c, curve, { vc::track::Method::Psola });
+            const auto t1 = std::chrono::steady_clock::now();
+            const auto hq = vc::track::render (tr.x, tr.sr, c, curve, { vc::track::Method::Hq });
+            const auto t2 = std::chrono::steady_clock::now();
+            const auto cp = vc::track::analyse (ps, tr.sr, tr.reg), ch = vc::track::analyse (hq, tr.sr, tr.reg);
+            int voiced = 0, lost = 0, gaps = 0, octave = 0, wrong = 0, inNote = 0;
+            std::vector<double> ep, eh, fo, fp, fh;
+            bool was = false;
+            for (size_t i = std::max<size_t> (a, 9); i < b; ++i)
+            {
+                const double g = tr.gt ((double) i * c.hop);
+                const bool gone = g > 0.0 && c.pitch[i] <= 0.0f;
+                gaps += gone && ! was;
+                was = gone;
+                if (g <= 0.0) continue;
+                ++voiced;
+                lost += gone;
+                const double m = 69.0 + 12.0 * std::log2 (g / 440.0);
+                if (gone) continue;
+                octave += std::abs (c.pitch[i] - m) > 1.0;
+                for (const auto& n : tr.notes)
+                    if (n.on <= (double) i * c.hop && (double) i * c.hop < n.on + n.dur)
+                    {
+                        const int q = (int) std::lround (69.0 + 12.0 * std::log2 (n.hz / 440.0) - tune);
+                        ++inNote;
+                        wrong += std::abs (curve[i] - (float) (vc::harmony::diatonic (q, 2, key) - q)) > 0.7f;
+                        break;
+                    }
+                const double want = c.pitch[i] + curve[i];
+                ep.push_back (cp.pitch[i] > 0.0f ? 100.0 * std::abs (cp.pitch[i] - want) : 1200.0);
+                eh.push_back (ch.pitch[i] > 0.0f ? 100.0 * std::abs (ch.pitch[i] - want) : 1200.0);
+                // Fluctuación rápida: nivel de esta trama frente a la media de las de 5 ms antes y después.
+                auto wob = [&] (const vc::track::Contour& k) { return 20.0 * std::abs (std::log10 ((k.rms[i] + 1e-6) / (0.5 * (k.rms[i - 4] + k.rms[i + 4]) + 1e-6))); };
+                fo.push_back (wob (c)); fp.push_back (wob (cp)); fh.push_back (wob (ch));
+            }
+            char s[400];
+            std::snprintf (s, sizeof s, "| %s | %.1f %% (%d huecos) | %.1f %% | %.1f %% | %.0f / %.0f c | %.0f / %.0f c | %.2f / %.2f / %.2f dB | %.1f / %.1f s de %.0f s |", kPick[p][0], 100.0 * lost / voiced, gaps,
+                           100.0 * octave / voiced, 100.0 * wrong / std::max (1, inNote), percentile (ep, 0.5), percentile (ep, 0.95), percentile (eh, 0.5), percentile (eh, 0.95),
+                           percentile (fo, 0.9), percentile (fp, 0.9), percentile (fh, 0.9),
+                           std::chrono::duration<double> (t1 - t0).count(), std::chrono::duration<double> (t2 - t1).count(), (double) tr.x.size() / tr.sr);
+            rows[(size_t) p] = s;
+        });
+    for (auto& t : pool) t.join();
+    std::printf ("| Voz | Altura perdida en zona sonora | A más de 1 st de la anotada | Intervalo mal | PSOLA: error mediana / p95 | HQ: error | Fluctuación p90: original / PSOLA / HQ | Cálculo PSOLA / HQ |\n|---|---|---|---|---|---|---|---|\n");
+    for (auto& s : rows) std::printf ("%s\n", s.c_str());
+}
+
 /** PoC-10, escucha: las seis voces de la E5E con una 3.ª arriba. LIVE 0.5.2 frente al modo Pista con PSOLA y con HQ. */
 void runTrackListen (std::vector<Track>& tracks, const std::string& label, const std::string& audioDir)
 {
-    const char* pick[6][2] = { { "grave1", "vocadito_26" }, { "grave2", "vocadito_21" }, { "media1", "vocadito_5" }, { "media2", "vocadito_30" }, { "aguda1", "vocadito_6" }, { "aguda2", "vocadito_39" } };
-    const double from[6] = { 1.6, 13.1, 0.5, 5.0, 1.9, 12.1 };
     const char* names[3] = { "live", "pistapsola", "pistahq" };
     auto energy = [] (const std::vector<float>& y) { double e = 1e-9; for (float s : y) e += (double) s * s; return e; };
     std::vector<std::thread> pool;
     for (int p = 0; p < 6; ++p)
         pool.emplace_back ([&, p] {
-            const auto it = std::find_if (tracks.begin(), tracks.end(), [&] (auto& t) { return t.name == pick[p][1]; });
-            if (it == tracks.end()) { std::printf ("falta %s\n", pick[p][1]); return; }
+            const auto it = std::find_if (tracks.begin(), tracks.end(), [&] (auto& t) { return t.name == kPick[p][1]; });
+            if (it == tracks.end()) { std::printf ("falta %s\n", kPick[p][1]); return; }
             const Track& tr = *it;
-            const size_t a = (size_t) (from[p] * tr.sr), len = std::min (tr.x.size() - a, (size_t) (8.0 * tr.sr));
+            const size_t a = (size_t) (kFrom[p] * tr.sr), len = std::min (tr.x.size() - a, (size_t) (8.0 * tr.sr));
             const auto key = bestKey (tr);
             const auto c = vc::track::analyse (tr.x, tr.sr, tr.reg);
             const auto notes = vc::track::segment (c);
@@ -1617,7 +1681,7 @@ void runTrackListen (std::vector<Track>& tracks, const std::string& label, const
             y[1] = renderTrackVoice (tr, c, curve, TrackVoice::Psola);
             y[2] = renderTrackVoice (tr, c, curve, TrackVoice::Hq);
             const std::vector<float> dry (tr.x.begin() + (long) a, tr.x.begin() + (long) (a + len));
-            const std::string base = audioDir + "/P10_" + label + "_" + pick[p][0];
+            const std::string base = audioDir + "/P10_" + label + "_" + kPick[p][0];
             float peak = 1e-6f;
             for (auto& s : y)
             {
@@ -1640,6 +1704,79 @@ void runTrackListen (std::vector<Track>& tracks, const std::string& label, const
             }
             poc::writeWav (base + "_original.wav", dry, 1, (int) tr.sr);
             std::printf ("%s: %s, %d notas en la pista\n", base.c_str(), tr.name.c_str(), (int) notes.size());
+        });
+    for (auto& t : pool) t.join();
+}
+
+/** Bloque P1, escucha: las voces en «Casi» y una aguda nueva (3.ª arriba; sola: antes, PSOLA nuevo y HQ nuevo; con la lead:
+    PSOLA, HQ y HQ con variación propia), y otros intervalos con la lead (PSOLA y HQ). */
+void runTrackListen2 (std::vector<Track>& tracks, const std::string& label, const std::string& audioDir)
+{
+    struct Job { std::string tag, track; double from; int degrees; bool full; };
+    std::vector<Job> jobs;
+    for (int p : { 3, 4, 5 }) jobs.push_back ({ kPick[p][0], kPick[p][1], kFrom[p], 2, true });
+    // Voz aguda nueva: la de F0 más alta que no se ha oído, en sus 8 s con más notas cortas.
+    const Track* top = nullptr;
+    for (const auto& tr : tracks)
+        if (std::none_of (std::begin (kPick), std::end (kPick), [&] (auto& k) { return tr.name == k[1]; }) && (! top || tr.medianF0 > top->medianF0)) top = &tr;
+    double from = 0.0;
+    int most = -1;
+    for (const auto& n : top->notes)
+    {
+        const double s = std::max (0.0, n.on - 0.3);
+        const int c = (int) std::count_if (top->notes.begin(), top->notes.end(), [&] (auto& q) { return q.dur < 0.25 && q.on >= s && q.on < s + 8.0; });
+        if (c > most && (s + 8.0) * top->sr < (double) top->x.size()) { most = c; from = s; }
+    }
+    jobs.push_back ({ "aguda3", top->name, from, 2, true });
+    const int degrees[6] = { 4, 7, 5, -2, -3, -7 };
+    for (int p = 0; p < 6; ++p) jobs.push_back ({ kPick[p][0], kPick[p][1], kFrom[p], degrees[p], false });
+    auto energy = [] (const std::vector<float>& y) { double e = 1e-9; for (float s : y) e += (double) s * s; return e; };
+    std::atomic<size_t> next { 0 };
+    std::vector<std::thread> pool;
+    for (int th = 0; th < 6; ++th)
+        pool.emplace_back ([&] {
+            for (size_t j; (j = next++) < jobs.size();)
+            {
+                const auto& job = jobs[j];
+                const Track& tr = *std::find_if (tracks.begin(), tracks.end(), [&] (auto& t) { return t.name == job.track; });
+                const size_t a = (size_t) (job.from * tr.sr), len = std::min (tr.x.size() - a, (size_t) (8.0 * tr.sr));
+                const auto key = bestKey (tr);
+                const auto c = vc::track::analyse (tr.x, tr.sr, tr.reg);
+                const auto curve = vc::track::shiftCurve (c, vc::track::segment (c), [&] (const vc::track::Note& n) { return (float) vc::harmony::diatonic (n.midi, job.degrees, key); });
+                using vc::track::Method;
+                std::vector<std::pair<std::string, std::vector<float>>> out;
+                out.push_back ({ "psola", vc::track::render (tr.x, tr.sr, c, curve, { Method::Psola }) });
+                out.push_back ({ "hq", vc::track::render (tr.x, tr.sr, c, curve, { Method::Hq }) });
+                if (job.full)
+                {
+                    out.push_back ({ "hqpropia", vc::track::render (tr.x, tr.sr, c, curve, { Method::Hq, 0.96f, 1.0f, 7u }) });
+                    out.push_back ({ "antes", renderTrackVoice (tr, c, curve, TrackVoice::Psola) });
+                }
+                const std::vector<float> dry (tr.x.begin() + (long) a, tr.x.begin() + (long) (a + len));
+                float peak = 1e-6f;
+                for (auto& [name, s] : out)
+                {
+                    s = std::vector<float> (s.begin() + (long) a, s.begin() + (long) (a + len));
+                    const float g = (float) std::sqrt (energy (dry) / energy (s));
+                    for (size_t i = 0; i < len; ++i) { s[i] *= g; peak = std::max ({ peak, std::abs (s[i]), 0.85f * std::abs (dry[i]) + 0.65f * std::abs (s[i]) }); }
+                }
+                const float g = std::min (1.0f, 0.95f / peak);
+                const std::string base = audioDir + "/P11_" + label + "_" + job.tag + (job.full ? "" : "_int");
+                for (auto& [name, s] : out)
+                {
+                    std::vector<float> solo (len), mix (2 * len);
+                    for (size_t i = 0; i < len; ++i)
+                    {
+                        solo[i] = g * s[i];
+                        mix[2 * i] = g * (0.85f * dry[i] + 0.35f * s[i]);
+                        mix[2 * i + 1] = g * (0.85f * dry[i] + 0.65f * s[i]);
+                    }
+                    poc::writeWav (base + "_sola_" + name + ".wav", solo, 1, (int) tr.sr);
+                    poc::writeWav (base + "_conlead_" + name + ".wav", mix, 2, (int) tr.sr);
+                }
+                poc::writeWav (base + "_original.wav", dry, 1, (int) tr.sr);
+                std::printf ("%s: %s, desde %.1f s, %d grados, F0 mediana %.0f Hz\n", base.c_str(), tr.name.c_str(), job.from, job.degrees, tr.medianF0);
+            }
         });
     for (auto& t : pool) t.join();
 }
@@ -1909,6 +2046,16 @@ int main (int argc, char** argv)
     if (argc > 4 && std::string (argv[4]) == "pista")
     {
         if (! tracks[0].notes.empty()) runTrackLab (tracks);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "escuchap1")
+    {
+        runTrackListen2 (tracks, label, audioDir);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "vocespista")
+    {
+        runTrackVoices (tracks);
         return 0;
     }
     if (argc > 4 && std::string (argv[4]) == "escuchapista")

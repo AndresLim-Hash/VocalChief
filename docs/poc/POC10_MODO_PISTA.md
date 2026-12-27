@@ -1,6 +1,6 @@
 # PoC-10: modo Pista (retocar una voz grabada para que cante la armonía)
 
-Fecha: 27-12-2026. Estado: medida y escucha hechas; plan propuesto, **pendiente de aprobación**. Nada de esto está en el plugin.
+Fecha: 27-12-2026. Estado: medida y escucha hechas; **plan aprobado el 27-12-2026**, P1 en marcha. Nada de esto está en el plugin.
 
 ## Qué pide el usuario
 Duplicar la pista de la lead, poner VocalChief en el duplicado y que esa misma voz, con su timbre y sus matices, cante otras notas: como Melodyne o Autotune, pero hacia una armonía.
@@ -58,7 +58,7 @@ Vocadito, 40 pistas, 2237 notas anotadas. La fila de LIVE es la medida `melismas
 - «Sí» en 6 de 12 filas, las primeras del proyecto. Depende de la voz, no del método: sí en las dos graves y la media 1; casi en la media 2 y las dos agudas.
 - Seis voces y un solo oyente: no decide entre PSOLA y HQ. Solo se ha oído la 3.ª arriba.
 
-## Plan propuesto (pendiente de aprobación)
+## Plan (aprobado el 27-12-2026)
 Una etapa propia, por bloques. Cada bloque termina con algo que el usuario puede probar y necesita su visto bueno.
 
 | Bloque | Qué incluye | Se da por bueno cuando |
@@ -75,5 +75,30 @@ Una etapa propia, por bloques. Cada bloque termina con algo que el usuario puede
 
 **LIVE:** la Etapa 5 queda como está (0.5.2, sin instalar) hasta que el usuario la pruebe.
 
+## P1. Sonido (en marcha, 27-12-2026)
+**Qué distingue a las voces en «Casi».** Medido en los mismos 8 s de la escucha:
+- La altura se detecta bien en las dos agudas: se pierde en el 0,5 % de la zona sonora. No era la causa.
+- PSOLA y LIVE perdían de 2,0 a 2,6 dB entre 1 y 2 kHz en las dos agudas; el HQ, unos 2,5 dB por encima de 6 kHz (mediana por trama).
+- El PSOLA de la prueba usaba por dentro el detector causal de LIVE: error p95 de 402 cents en la grave 1 y 1200 en la grave 2 y la media 2.
+- Las grabaciones de las agudas y la grave 2 tienen más ruido de fondo (−41 a −46 dB en las pausas). La media 2 no.
+- No está demostrado cuál de estos fallos es el que oye el usuario.
+
+**Cambios** (`src/core/track/TrackRetuner.h`): PSOLA propio para pistas, con marcas encadenadas por correlación y precisión de fracción de muestra; en los dos métodos, el nivel (ventanas de unos 30 ms) y el tono medio desde 800 Hz (máximo 6 dB) siguen a la voz original. Opción «variación propia»: entra unos 14 ms más tarde, con tiempo y afinación que se mueven despacio y un timbre un 4 % más grave.
+
+| Voz | PSOLA antes: mediana / p95 | PSOLA ahora | HQ ahora |
+|---|---|---|---|
+| Grave 1 | 13 / 402 c | 5 / 38 c | 6 / 33 c |
+| Grave 2 | 7 / 1200 c | 3 / 17 c | 4 / 16 c |
+| Media 1 | 6 / 37 c | 4 / 17 c | 3 / 18 c |
+| Media 2 | 7 / 1200 c | 3 / 38 c | 4 / 31 c |
+| Aguda 1 | 4 / 33 c | 4 / 16 c | 3 / 19 c |
+| Aguda 2 | 3 / 20 c | 3 / 12 c | 2 / 12 c |
+
+(1200 = no se reconoce la altura.) Cálculo: de 13 a 32 s de voz en 0,6–2,2 s, con seis pistas a la vez. VcHostTests: 76 de 76, siete de ellas del modo Pista.
+
+**Escucha a ciegas, pendiente:** `poc_audio/ESCUCHAR_P11.html`, 14 filas: 3.ª arriba sola (PSOLA de antes, PSOLA y HQ nuevos) y con la lead (PSOLA, HQ y HQ con variación propia) en la media 2, las dos agudas y una aguda nueva (`vocadito_2`); y 5.ª, 6.ª y 8.ª arriba, 3.ª, 4.ª y 8.ª abajo con la lead.
+
+**A vigilar:** en la aguda nueva, la zona de 2,5 kHz sube 5–6 dB con todos los métodos, también el de antes; puede sonar estridente.
+
 ## Sin probar todavía
-Captura desde el DAW, arrastrar audio, editor de notas, mover tiempos, varias voces a la vez, intervalos distintos de la 3.ª y la voz del propio usuario.
+Captura desde el DAW, arrastrar audio, editor de notas, mover tiempos, varias voces a la vez y la voz del propio usuario.

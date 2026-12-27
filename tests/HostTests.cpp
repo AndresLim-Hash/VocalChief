@@ -2,6 +2,7 @@
 // Etapa 5: buses, lead intacta, latencia declarada = medida (también en bypass), análisis de la voz, afinación de las
 // voces en cada modo, MIDI a su muestra, STEMS sin perder voces, clics, independencia del troceo, ninguna reserva de
 // memoria en el audio, frecuencias de muestreo, CPU y estado.
+#include "../src/core/track/TrackRetuner.h"
 #include "../src/plugin/PluginProcessor.h"
 
 #include <atomic>
@@ -504,6 +505,35 @@ void testBypass()
     check (diff == 0.0f && aux == 0.0f, "En bypass sale la lead original y H1-H4 callan");
 }
 
+/** Modo Pista: encuentra las notas de una voz sintética y la lleva a las pedidas, con los dos métodos. */
+void testTrackMode()
+{
+    // La3 y Do4 ligadas, y Mi4 tras una pausa.
+    auto x = voice (1.2, [] (double t) { return hz (t < 0.6 ? 57 : 60); });
+    x.resize (x.size() + (size_t) (0.2 * sr), 0.0f);
+    const auto tail = steady (0.6, hz (64));
+    x.insert (x.end(), tail.begin(), tail.end());
+    const auto c = vc::track::analyse (x, sr, vc::Register::Media);
+    const auto notes = vc::track::segment (c);
+    check (notes.size() == 3 && notes[0].midi == 57 && notes[1].midi == 60 && notes[2].midi == 64
+               && std::abs (notes[1].first * c.hop - 0.6) < 0.03 && std::abs (notes[2].first * c.hop - 1.4) < 0.03,
+           "Pista: encuentra las tres notas y sus inicios");
+    const auto curve = vc::track::shiftCurve (c, notes, [] (const vc::track::Note& n) { return (float) (n.midi == 57 ? 60 : n.midi == 60 ? 65 : 59); });
+    for (auto method : { vc::track::Method::Psola, vc::track::Method::Hq })
+    {
+        const auto y = vc::track::render (x, sr, c, curve, { method });
+        const auto out = vc::track::segment (vc::track::analyse (y, sr, vc::Register::Media));
+        const juce::String name = method == vc::track::Method::Psola ? "PSOLA" : "HQ";
+        check (y.size() == x.size() && out.size() == 3 && out[0].midi == 60 && out[1].midi == 65 && out[2].midi == 59, "Pista: " + name + " canta las notas pedidas");
+        float rest = 0.0f;
+        for (size_t i = (size_t) (1.27 * sr); i < (size_t) (1.33 * sr); ++i) rest = std::max (rest, std::abs (y[i]));
+        check (rest < 0.001f, "Pista: " + name + " deja la pausa en silencio");
+    }
+    check (vc::track::segment (vc::track::analyse (std::vector<float> (4800, 0.0f), sr, vc::Register::Media)).empty(), "Pista: en silencio no hay notas");
+    const auto none = vc::track::analyse (std::vector<float> (4800, 0.0f), sr, vc::Register::Media);
+    check (vc::track::render (std::vector<float> (4800, 0.0f), sr, none, vc::track::shiftCurve (none, {}, [] (auto&) { return 0.0f; })).size() == 4800, "Pista: una pista vacía no rompe"_u);
+}
+
 /** Variación natural: acotada, distinta en cada voz y sin efecto con una sola voz encendida. */
 void testNatural()
 {
@@ -762,7 +792,7 @@ int main (int argc, char** argv)
     }
     std::printf ("VcHostTests: Etapa 5, modo LIVE\n\n");
     for (auto* test : { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems,
-                        testClicks, testBypass, testNatural, testRunsAndClarity, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
+                        testClicks, testBypass, testNatural, testTrackMode, testRunsAndClarity, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
         test();
     std::printf ("\n%d correctas, %d fallos\n", passes, failures);
     return failures == 0 ? 0 : 1;

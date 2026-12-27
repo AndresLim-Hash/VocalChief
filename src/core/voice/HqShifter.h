@@ -79,6 +79,9 @@ public:
             s.setFormantBase (hz / (float) sr);
     }
 
+    /** Escala de formantes de una voz (1 = la original). Llamar tras prepare(). */
+    void setTimbre (int v, float scale) { st[(size_t) v].setFormantFactor (scale, formants != Formants::Off); }
+
     int latencySamples() const noexcept { return latency; }
     /** Cuánto va por delante la entrada del instante al que se aplica la transposición de setVoice(). */
     int controlLead() const { return st[0].inputLatency(); }
