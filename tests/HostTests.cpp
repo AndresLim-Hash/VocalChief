@@ -1324,9 +1324,78 @@ void testOddBlocks()
 }
 }
 
+/** Ayuda: todo control a la vista tiene su texto, y la visita señala cosas que se ven, sin taparlas. */
+void testHelp()
+{
+    for (const bool tracking : { false, true })
+    {
+        FakeHead head;
+        auto p = tracking ? makeTrack (head) : make (0b1111);
+        if (tracking)
+        {
+            const auto song = testSong();
+            p->track.arm();
+            playSong (*p, head, song, 0, (int) song.size());
+            stopSong (*p, head);
+            p->track.waitUntilReady (20000);
+        }
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+        auto& window = dynamic_cast<VocalChiefEditor&> (*ed);
+        auto& guide = window.helpGuide();
+        const juce::String mode = tracking ? "Pista" : "LIVE";
+        juce::StringArray mute;
+        std::function<void (juce::Component&)> look = [&] (juce::Component& c) {
+            for (auto* child : c.getChildren())
+            {
+                if (! child->isVisible() || child == &guide) continue;
+                const bool control = dynamic_cast<juce::Button*> (child) || dynamic_cast<juce::ComboBox*> (child) || dynamic_cast<juce::Slider*> (child);
+                if (control && dynamic_cast<juce::SettableTooltipClient*> (child)->getTooltip().isEmpty())
+                    mute.add (child->getBounds().toString());
+                if (! control && dynamic_cast<juce::ScrollBar*> (child) == nullptr) look (*child);
+            }
+        };
+        using Topic = VocalChiefEditor::Topic;
+        auto topics = std::vector<Topic> { Topic::Tour, Topic::Live };
+        look (window);
+        if (tracking)
+        {
+            window.showNotes (true);
+            look (window);
+            topics.insert (topics.begin(), Topic::Notes);
+        }
+        check (mute.isEmpty(), "Ayuda (" + mode + "): todos los controles tienen su texto " + mute.joinIntoString (" | "));
+        int bad = 0, total = 0, link = 0;
+        for (auto topic : topics)
+        {
+            window.showHelp (topic);
+            for (int i = 0; i < guide.stepCount(); ++i, ++total)
+            {
+                guide.showStep (i);
+                const bool good = ! guide.targetArea().isEmpty() && window.getLocalBounds().contains (guide.targetArea())
+                               && window.getLocalBounds().toFloat().contains (guide.bubbleArea()) && ! guide.bubbleArea().intersects (guide.spotArea());
+                if (! good) { ++bad; std::printf ("    paso mal colocado: %s\n", guide.step (i).title.toRawUTF8()); }
+                link += guide.step (i).action.contains ("MASTER LINK");
+            }
+            guide.stop();
+        }
+        check (bad == 0 && link > 0, "Ayuda (" + mode + "): " + juce::String (total) + " pasos sobre su control, sin taparlo, y MASTER LINK explicado");
+        ed.reset();
+        p->setPlayHead (nullptr);
+    }
+    // Con la visita abierta, el control iluminado se puede usar.
+    auto p = make (0b1111);
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+    auto& window = dynamic_cast<VocalChiefEditor&> (*ed);
+    window.showHelp (VocalChiefEditor::Topic::Live);
+    const auto spot = window.helpGuide().targetArea().getCentre();
+    check (! window.helpGuide().hitTest (spot.x, spot.y) && window.helpGuide().hitTest (30, 590), "Ayuda: el control iluminado responde y el resto espera");
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;
+    if (argc > 1 && juce::String (argv[1]).startsWith ("--snapshot")) // las capturas van a la guía: que ponga VST3
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
     if (argc > 2 && juce::String (argv[1]) == "--snapshot")
     {
         // Captura de la ventana cantando La3: H1-H2 diatónicas, H3 por MIDI, H4 a intervalo fijo.
@@ -1343,7 +1412,7 @@ int main (int argc, char** argv)
         }
         run (*p, steady (0.5, hz (57)), { block }, midi);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
-        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
         juce::File out (juce::String::fromUTF8 (argv[2]));
         out.deleteFile();
         juce::FileOutputStream os (out);
@@ -1377,11 +1446,42 @@ int main (int argc, char** argv)
                 notes->setLayer (argc > 4 ? juce::String (argv[4]).getIntValue() : 1);
                 notes->select ({ 2 });
             }
-        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.5f);
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
         juce::File out (juce::String::fromUTF8 (argv[2]));
         out.deleteFile();
         juce::FileOutputStream os (out);
         juce::PNGImageFormat().writeImageToStream (img, os);
+        ed.reset();
+        p->setPlayHead (nullptr);
+        return 0;
+    }
+    if (argc > 3 && juce::String (argv[1]) == "--snapshot-ayuda")
+    {
+        // Todos los pasos de una visita: <prefijo png> <0 visita LIVE, 1 visita Pista, 2 editor de notas>
+        const int which = juce::String (argv[3]).getIntValue();
+        FakeHead head;
+        auto p = which > 0 ? makeTrack (head) : make (0b0101);
+        if (which > 0)
+        {
+            const auto song = testSong();
+            p->track.arm();
+            playSong (*p, head, song, 0, (int) song.size());
+            stopSong (*p, head);
+            p->track.waitUntilReady (20000);
+        }
+        else run (*p, steady (0.5, hz (57)), { block }, {});
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+        auto& window = dynamic_cast<VocalChiefEditor&> (*ed);
+        if (which == 2) window.showNotes (true);
+        window.showHelp (which == 2 ? VocalChiefEditor::Topic::Notes : VocalChiefEditor::Topic::Tour);
+        for (int i = 0; i < window.helpGuide().stepCount(); ++i)
+        {
+            window.helpGuide().showStep (i);
+            juce::File out (juce::String::fromUTF8 (argv[2]) + juce::String (i + 1).paddedLeft ('0', 2) + ".png");
+            out.deleteFile();
+            juce::FileOutputStream os (out);
+            juce::PNGImageFormat().writeImageToStream (ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f), os);
+        }
         ed.reset();
         p->setPlayHead (nullptr);
         return 0;
@@ -1398,7 +1498,7 @@ int main (int argc, char** argv)
         p->track.waitUntilReady (20000);
         playSong (*p, head, song, 0, 48000);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
-        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
         juce::File out (juce::String::fromUTF8 (argv[2]));
         out.deleteFile();
         juce::FileOutputStream os (out);
@@ -1412,7 +1512,7 @@ int main (int argc, char** argv)
     const int part = argc > 2 && juce::String (argv[1]) == "--part" ? juce::String (argv[2]).getIntValue() : -1;
     const std::vector<std::vector<void (*)()>> parts {
         { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems, testClicks, testBypass,
-          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testLiveChords, testNoAllocations, testState, testOddBlocks },
+          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testLiveChords, testHelp, testNoAllocations, testState, testOddBlocks },
         { testTrackMode, testTrackPlugin, testTrackState, testNoteEditing },
         { testTrackFile, testCpu } };
     for (int i = 0; i < (int) parts.size(); ++i)

@@ -93,7 +93,10 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
         addSlider (s.level, id + "Level", Theme::voice (v));
         addSlider (s.pan, id + "Pan", Theme::voice (v));
     }
-    addChildComponent (noteEditor); // el último: tapa el resto cuando se abre
+    button (helpButton, "?", [this] { helpMenu(); });
+    addChildComponent (noteEditor); // tapa el resto cuando se abre
+    addChildComponent (guide);      // el último: explica cualquier cosa de la ventana
+    addTooltips();
     setSize (900, 600);
     timerCallback();
     startTimerHz (20);
@@ -220,6 +223,8 @@ void VocalChiefEditor::resized()
     placeButton.setBounds (172, 174, 150, 24);
     clearButton.setBounds (330, 174, 102, 24);
     notesButton.setBounds (454, 18, 110, 26);
+    helpButton.setBounds (852, 18, 28, 26);
+    guide.setBounds (getLocalBounds());
     noteEditor.setBounds (0, 60, 900, 540);
 }
 
@@ -241,7 +246,7 @@ void VocalChiefEditor::paint (juce::Graphics& g)
     g.drawText (u8 ("BLACKPANDA  ·  ") + (processor.trackMode() ? "PISTA" : "LIVE") + u8 ("  ·  ") + juce::String (JucePlugin_VersionString), 20, 40, 400, 14, juce::Justification::centredLeft);
     g.setFont (Theme::font (12.0f));
     g.drawText (juce::AudioProcessor::getWrapperTypeDescription (processor.wrapperType) + u8 ("   ·   ") + juce::String (processor.getSampleRate() / 1000.0, 1)
-                    + " kHz", 580, 18, 300, 20, juce::Justification::centredRight);
+                    + " kHz", 580, 21, 262, 20, juce::Justification::centredRight);
 
     // Voz principal: qué está haciendo y qué nota se ha decidido.
     if (processor.trackMode())

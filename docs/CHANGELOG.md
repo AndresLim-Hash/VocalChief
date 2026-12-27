@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.0] 28-12-2026: ayuda, guía e instalador, con MASTER LINK (D-082)
+- Botón «?»: visita guiada del modo elegido, ayuda de MASTER LINK, ayuda del editor de notas y guía en PDF.
+- Texto de ayuda al dejar el ratón sobre cualquier control.
+- Guía en PDF de 8 páginas (`docs/manual/`), también dentro del VST3.
+- Instalador de Windows (`empaquetar.ps1`): VST3, CLAP, guía y MASTER LINK. Pasa el VST3 a `VST3\Blackpanda` y retira el de la raíz, después de guardar una copia.
+- Las pruebas usan otros puertos para MASTER LINK: ya no hablan con un Live abierto.
+- El sonido no cambia. VcHostTests: 152 comprobaciones; la prueba del instalador es `tests/instalador.ps1`. Sin probar en Ableton.
+
 ## [0.8.0] 27-12-2026: tonalidad y acordes de Live (MASTER LINK)
 - «Tonalidad de Live»: sigue la escala de Ableton a través del dispositivo MASTER LINK, en LIVE y en Pista. Desactivada por defecto.
 - Admite cualquier escala de 7 notas; las demás pasan a mayor o menor natural según su tercera.

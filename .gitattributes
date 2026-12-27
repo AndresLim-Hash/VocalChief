@@ -1,0 +1,4 @@
+* text=auto
+tools/instalador/** -text
+docs/manual/*.pdf binary
+*.png binary

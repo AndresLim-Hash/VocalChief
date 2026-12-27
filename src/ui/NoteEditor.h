@@ -18,6 +18,9 @@ public:
     void refresh();
     void setLayer (int);                    // 0 = voz cantada, 1-4 = armonías
     void select (std::set<int>);
+    /** Para la visita guiada: los botones de arriba y los mandos de la nota elegida. */
+    juce::Rectangle<int> toolsArea() const { return undoButton.getBounds().getUnion (resetButton.getBounds()); }
+    juce::Rectangle<int> inspectorArea() const { return vibrato.getBounds().getUnion (muteButton.getBounds()); }
 
     void paint (juce::Graphics&) override;
     void resized() override;

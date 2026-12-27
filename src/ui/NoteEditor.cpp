@@ -46,6 +46,19 @@ NoteEditor::NoteEditor (Track& t, std::function<double()> now, std::function<boo
     addSlider (vibrato, 0.0, 200.0, 1.0, 100.0, " %", [] (Track::VoiceEdit& e, float v) { e.vibrato = v * 0.01f; });
     addSlider (gain, Track::minGain, Track::maxGain, 0.5, 0.0, " dB", [] (Track::VoiceEdit& e, float v) { e.gain = v; });
     addSlider (timbre, -Track::maxTimbre, Track::maxTimbre, 0.1, 0.0, "", [] (Track::VoiceEdit& e, float v) { e.timbre = v; });
+    layers[0].setTooltip (u8 ("Las notas que has cantado. Corregir una aquí cambia todas las armonías."));
+    for (int i = 1; i < 5; ++i) layers[(size_t) i].setTooltip (u8 ("Lo que canta H") + juce::String (i) + u8 (". Corregir una nota aquí solo cambia esta voz."));
+    undoButton.setTooltip (u8 ("Deshace el último retoque (Ctrl+Z)."));
+    redoButton.setTooltip (u8 ("Rehace el retoque deshecho (Ctrl+Y)."));
+    cutButton.setTooltip (u8 ("Pulsa después sobre una nota para partirla en dos. También con doble clic en la nota."));
+    joinButton.setTooltip (u8 ("Une las notas seleccionadas en una. Con una sola, la une a la siguiente."));
+    resetButton.setTooltip (u8 ("Quita los retoques de las notas seleccionadas. Sin selección, los quita todos."));
+    wider.setTooltip ("Aleja la vista.");
+    closer.setTooltip ("Acerca la vista.");
+    muteButton.setTooltip (u8 ("Calla las notas seleccionadas en esta voz (Supr)."));
+    vibrato.setTooltip (u8 ("Vibrato y movimiento de las notas seleccionadas. 100 %: como lo cantaste. Doble clic: valor normal."));
+    gain.setTooltip (u8 ("Volumen de las notas seleccionadas. Doble clic: valor normal."));
+    timbre.setTooltip (u8 ("Timbre de las notas seleccionadas: a la derecha, más claro; a la izquierda, más oscuro. Doble clic: valor normal."));
     for (auto* b : { &horizontal, &vertical })
     {
         b->setAutoHide (false);

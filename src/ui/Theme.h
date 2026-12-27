@@ -27,6 +27,10 @@ inline juce::Font font (float size, bool bold = false)
     return juce::FontOptions (size, style);
    #endif
 }
+inline juce::String u8 (const char* s) { return juce::String::fromUTF8 (s); }
+/** Tamaño en píxeles de letra, como en WAVIDI (font() mide la línea entera). */
+inline juce::Font letra (float px, bool bold = false) { return font (px, bold).withPointHeight (px); }
+inline juce::Font mayus (float px) { return letra (px, true).withExtraKerningFactor (0.06f); }
 inline juce::Font caps (float size) { return font (size, true).withExtraKerningFactor (0.08f); }
 inline juce::String noteName (int n) { return n < 0 ? juce::String (juce::String::fromUTF8 ("—")) : juce::MidiMessage::getMidiNoteName (n, true, true, 4); }
 }

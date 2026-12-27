@@ -1,0 +1,158 @@
+// La ayuda de la ventana: textos emergentes, menú «?» y visita guiada. La guía en PDF se escribe en docs/manual/.
+#include "PluginEditor.h"
+#include "Theme.h"
+
+using Theme::u8;
+
+void VocalChiefEditor::addTooltips()
+{
+    tooltips.setColour (juce::TooltipWindow::backgroundColourId, Theme::panelTop);
+    tooltips.setColour (juce::TooltipWindow::textColourId, Theme::text);
+    tooltips.setColour (juce::TooltipWindow::outlineColourId, Theme::panelEdge);
+
+    engineMode.box.setTooltip (u8 ("LIVE: armoniza lo que cantas en el momento. Pista: armoniza una voz ya grabada, y sus notas se pueden corregir."));
+    key.box.setTooltip (u8 ("La nota principal de la canción. La siguen las voces en modo Diatónico."));
+    scale.box.setTooltip (u8 ("Mayor o menor. La siguen las voces en modo Diatónico."));
+    keyFromLive.box.setTooltip (u8 ("Sigue la tonalidad y la escala de Ableton Live. Necesita MASTER LINK en una pista MIDI del proyecto: "
+                                    "se instala con VocalChief, búscalo en el navegador de Live."));
+    chordsFromLive.box.setTooltip (u8 ("Las voces en modo Diatónico se ajustan al acorde que suena en Live. En MASTER LINK, elige en ACORDES la pista MIDI que los toca. "
+                                       "Con la canción parada manda la escala."));
+    reg.box.setTooltip (u8 ("Elige la más aguda que cubra tu voz: cuanto más aguda, antes llegan las armonías. Cambia al parar la canción."));
+    midiMode.box.setTooltip (u8 ("Para las voces en modo MIDI. Un canal por altura: la nota más aguda va a la primera voz. "
+                                 "Canales 1-4: cada canal lleva una voz."));
+    output.box.setTooltip (u8 ("MIX: todo sale por la pista. STEMS: cada armonía sale también por separado, para llevarla a otra pista."));
+    leadLevel.box.setTooltip (u8 ("Volumen de tu voz. No cambia el de las armonías."));
+    gate.box.setTooltip (u8 ("Por debajo de este nivel no hay armonías. Súbela si se cuela ruido u otro cantante."));
+    consonants.box.setTooltip (u8 ("Cuánto se oyen las consonantes y el aire en las armonías."));
+    glide.box.setTooltip (u8 ("Lo que tarda cada armonía en pasar de una nota a otra."));
+    natural.box.setTooltip (u8 ("Afinación y timbre propios en cada voz, para que no suenen a copias. Actúa con dos o más encendidas."));
+    align.box.setTooltip (u8 ("Retrasa tu voz unas milésimas para que suene a la vez que las armonías. Añade latencia."));
+    trackLead.box.setTooltip (u8 ("Apagado, esta pista canta solo las armonías. Encendido, suena también la voz capturada."));
+    hardness.box.setTooltip (u8 ("0 %: conserva tu vibrato. 100 %: clava cada nota."));
+    variation.box.setTooltip (u8 ("Cada voz entra y afina un poco a su aire. A 0, todas van exactas."));
+    captureButton.setTooltip (u8 ("Púlsalo y reproduce la canción: guarda la voz de esta pista hasta que pares."));
+    placeButton.setTooltip (u8 ("Mueve la voz para que empiece donde está el cursor de la canción."));
+    clearButton.setTooltip (u8 ("Quita la voz capturada. Mientras no cierres el proyecto, la puedes recuperar aquí mismo."));
+    notesButton.setTooltip (u8 ("Abre las notas de la voz y de cada armonía, para corregirlas una a una."));
+    helpButton.setTooltip (u8 ("Visita guiada y guía en PDF."));
+    for (size_t v = 0; v < strips.size(); ++v)
+    {
+        auto& s = strips[v];
+        const auto name = "H" + juce::String ((int) v + 1);
+        s.mode.box.setTooltip (name + u8 (": apagada, a intervalo fijo, siguiendo la tonalidad (Diatónico) o cantando las notas que tocas (MIDI)."));
+        s.degrees.box.setTooltip (name + u8 (": distancia a tu voz dentro de la escala."));
+        s.semitones.box.setTooltip (name + u8 (": distancia a tu voz en semitonos, siempre la misma."));
+        s.level.box.setTooltip ("Volumen de " + name + ".");
+        s.pan.box.setTooltip (name + u8 (": izquierda o derecha. A 0, en el centro."));
+    }
+}
+
+juce::File VocalChiefEditor::manual()
+{
+    using juce::File;
+    const auto here = File::getSpecialLocation (File::currentExecutableFile).getParentDirectory();
+    // Dentro del VST3, junto al programa suelto y donde lo deja el instalador (el CLAP es un archivo suelto).
+    for (const auto& folder : { here.getSiblingFile ("Resources"), here.getChildFile ("Manual"),
+                                File::getSpecialLocation (File::globalApplicationsDirectory).getChildFile ("Blackpanda/VocalChief/Manual") })
+        if (const auto f = folder.getChildFile ("VocalChief-Guia.pdf"); f.existsAsFile())
+            return f;
+    return {};
+}
+
+void VocalChiefEditor::helpMenu()
+{
+    if (guide.isRunning())
+    {
+        guide.stop();
+        return;
+    }
+    juce::PopupMenu m;
+    m.addItem (1, "Visita guiada");
+    m.addItem (2, "Ableton Live y MASTER LINK");
+    m.addItem (3, "Editor de notas", noteEditor.isVisible());
+    m.addSeparator();
+    m.addItem (4, u8 ("Guía (PDF)"), manual() != juce::File());
+    m.addSeparator();
+    m.addItem (5, "VocalChief " + juce::String (JucePlugin_VersionString), false);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (helpButton), [w = juce::Component::SafePointer<VocalChiefEditor> (this)] (int r) {
+        if (w == nullptr) return;
+        if (r >= 1 && r <= 3) w->showHelp (r == 1 ? Topic::Tour : r == 2 ? Topic::Live : Topic::Notes);
+        if (r == 4) manual().startAsProcess();
+    });
+}
+
+void VocalChiefEditor::showHelp (Topic topic)
+{
+    if (topic != Topic::Notes && noteEditor.isVisible())
+        showNotes (false);
+    guide.start (steps (topic), topic == Topic::Tour ? "Visita" : "Ayuda", topic == Topic::Live ? Theme::good : Theme::accent);
+}
+
+std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
+{
+    using R = juce::Rectangle<int>;
+    const auto zone = [] (R r) { return [r] { return r; }; };
+    const auto step = [] (const char* title, const char* text, std::function<R()> where, const char* action = "", const char* tip = "") {
+        return Guide::Step { u8 (title), u8 (text), std::move (where), u8 (action), u8 (tip), {} };
+    };
+    const bool tracking = processor.trackMode();
+    const auto keyStep = step ("TONALIDAD DE LIVE", "Con este botón, VocalChief sigue la tonalidad y la escala que tengas puestas en Ableton Live: no hay que repetirlas aquí.",
+                               [this] { return keyFromLive.box.getBounds(); },
+                               "Busca MASTER LINK en el navegador de Live, ponlo en una pista MIDI y enciende este botón.",
+                               "MASTER LINK se instala con VocalChief y necesita Max for Live. La escala tiene que estar encendida en Live.");
+    const auto chordStep = step ("ACORDES DE LIVE", "Las voces en modo Diatónico se ajustan además al acorde que suena en cada momento.",
+                                 [this] { return chordsFromLive.box.getBounds(); },
+                                 "En MASTER LINK, elige en ACORDES la pista MIDI que los toca. En Auto, la busca por su nombre.",
+                                 "Con la canción parada, o donde no hay acorde, manda la escala.");
+    if (topic == Topic::Live)
+    {
+        std::vector<Guide::Step> t { keyStep };
+        if (! tracking) t.push_back (chordStep);
+        return t;
+    }
+    if (topic == Topic::Notes)
+        return {
+            step ("QUÉ NOTAS VES", "Voz enseña lo que has cantado; H1 a H4, lo que canta cada armonía.", zone ({ 20, 64, 236, 26 }),
+                  "", "Corrige en Voz una nota mal reconocida y se corrigen todas las armonías."),
+            step ("LAS NOTAS", "Arrastra una nota arriba o abajo para cambiarla. Con un doble clic la partes en dos.", zone ({ 56, 100, 796, 220 }),
+                  "Selecciona una nota y pulsa las flechas del teclado: suben o bajan un semitono; con Mayús, una octava."),
+            step ("CORTAR, UNIR, RESTAURAR", "Parte una nota, junta las seleccionadas o les quita los retoques.", [this] { return noteEditor.toolsArea() + noteEditor.getPosition(); },
+                  "", "Deshacer y Rehacer son de este editor: el Ctrl+Z de tu DAW no ve estos cambios."),
+            step ("LA NOTA ELEGIDA", "Vibrato, volumen y timbre de las notas seleccionadas, o silencio si alguna sobra.", [this] { return noteEditor.inspectorArea() + noteEditor.getPosition(); },
+                  "", "Los retoques se guardan con el proyecto.")
+        };
+
+    std::vector<Guide::Step> t;
+    t.push_back (step ("DOS MODOS", "LIVE armoniza lo que cantas en el momento. Pista trabaja con una voz ya grabada: sin retraso y con las notas editables.",
+                       [this] { return engineMode.box.getBounds(); }, "", "La visita explica el modo que tengas elegido."));
+    if (tracking)
+    {
+        t.push_back (step ("LA VOZ", "Aquí entra la voz que se va a armonizar.", zone ({ 20, 66, 426, 140 }),
+                           "Pulsa Capturar y reproduce la canción; al parar, se calculan las armonías. También puedes soltar aquí un archivo de audio.",
+                           "Úsalo en un duplicado de la pista: por defecto, esta canta solo las armonías."));
+        t.push_back (step ("EDITAR NOTAS", "Cuando la voz esté lista, abre sus notas y las de cada armonía para corregir las que no te gusten.",
+                           [this] { return notesButton.getBounds(); }));
+    }
+    else
+        t.push_back (step ("TU VOZ", "Lo que VocalChief está oyendo: la nota, la afinación y el nivel. En verde, la nota es segura.", zone ({ 20, 66, 426, 140 }),
+                           "Canta una nota larga y mira si la reconoce.", "Funciona con una voz sola: si en la pista suena algo más, las armonías fallan."));
+    t.push_back (step ("CONEXIONES", "Lo que llega de tu DAW y por dónde salen las voces. Mira aquí si una armonía no suena.", zone ({ 454, 66, 426, 140 })));
+    t.push_back (step ("CADA ARMONÍA", "Cuatro voces, de H1 a H4. Cada una tiene su modo, su distancia a tu voz, su volumen y su sitio en el estéreo.",
+                       [this] { return stripArea (0); },
+                       "Pon H1 en Diatónico y elige «3ª arriba».",
+                       tracking ? "Diatónico sigue la tonalidad; Intervalo fijo sube o baja siempre lo mismo. En Pista, MIDI todavía no canta."
+                                : "Diatónico sigue la tonalidad; Intervalo fijo sube o baja siempre lo mismo; MIDI canta las notas que tocas."));
+    t.push_back (step ("TONALIDAD", "La tonalidad de tu canción. Es lo primero que hay que poner: sin ella, las voces en Diatónico cantan notas que no son.", zone ({ 28, 438, 250, 28 })));
+    t.push_back (keyStep);
+    if (! tracking) t.push_back (chordStep);
+    t.push_back (tracking ? step ("SALIDA", "MIX lo saca todo por esta pista. STEMS da una salida a cada armonía, para mezclarlas por separado.", [this] { return output.box.getBounds(); })
+                          : step ("TESITURA, MIDI Y SALIDA", "Tesitura: la más aguda que cubra tu voz. Salida: en MIX sale todo por esta pista; en STEMS, cada armonía tiene la suya.",
+                                  [this] { return reg.box.getBounds().getUnion (output.box.getBounds()); }));
+    t.push_back (tracking ? step ("AFINACIÓN", "Afinación dura: a 0 conserva tu vibrato; a 100 clava las notas. Variación: cada voz entra y afina un poco a su aire.",
+                                  [this] { return leadLevel.box.getBounds().getUnion (variation.box.getBounds()).withLeft (295); })
+                          : step ("CÓMO SUENAN", "Puerta corta las armonías en los silencios. Consonantes y Natural las hacen más claras o más humanas. Glide las hace resbalar entre notas.",
+                                  [this] { return leadLevel.box.getBounds().getUnion (natural.box.getBounds()).withLeft (295); }));
+    t.push_back (step ("AYUDA", "Aquí vuelves a abrir esta visita y la guía en PDF. Y si dejas el ratón quieto sobre un control, te dice qué hace.",
+                       [this] { return helpButton.getBounds(); }));
+    return t;
+}

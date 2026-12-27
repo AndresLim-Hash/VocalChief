@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
-project(VocalChief VERSION 0.8.0 LANGUAGES C CXX)
+project(VocalChief VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -55,6 +55,7 @@ set(VC_PLUGIN_SOURCES
     src/plugin/PluginProcessor.cpp
     src/plugin/TrackMode.cpp
     src/link/MasterLink.cpp
+    src/ui/Help.cpp
     src/ui/NoteEditor.cpp
     src/ui/PluginEditor.cpp)
 
@@ -83,11 +84,23 @@ clap_juce_extensions_plugin(TARGET VocalChief
     CLAP_ID "com.blackpanda.vocalchief"
     CLAP_FEATURES audio-effect pitch-shifter mono stereo)
 
+# La guía que abre el botón ? (docs/manual/construir.py). Se copia en cada compilación: puede cambiar sin que cambie el plugin.
+foreach(par "VST3|../Resources" "Standalone|Manual")
+    string(REPLACE "|" ";" par "${par}")
+    list(GET par 0 fmt)
+    list(GET par 1 sitio)
+    set(sitio "$<TARGET_FILE_DIR:VocalChief_${fmt}>/${sitio}")
+    add_custom_target(VcManual_${fmt} ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${sitio}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/docs/manual/VocalChief-Guia.pdf" "${sitio}")
+    add_dependencies(VcManual_${fmt} VocalChief_${fmt})
+endforeach()
+
 # --- Pruebas de host: el plugin real sometido a lo que hacen los DAW (patrón de apeSCape, D-041).
 juce_add_console_app(VcHostTests PRODUCT_NAME "VcHostTests")
 target_sources(VcHostTests PRIVATE tests/HostTests.cpp ${VC_PLUGIN_SOURCES})
 target_compile_options(VcHostTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
-target_compile_definitions(VcHostTests PRIVATE ${VC_JUCE_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 NOMINMAX
+target_compile_definitions(VcHostTests PRIVATE ${VC_JUCE_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 NOMINMAX MASTERLINK_FIRST_PORT=47900
     JucePlugin_Name="VocalChief" JucePlugin_VersionString="${PROJECT_VERSION}")
 target_link_libraries(VcHostTests
     PRIVATE

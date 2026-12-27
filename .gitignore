@@ -4,3 +4,4 @@ build*/
 data/
 poc_audio/
 .venv-ml/
+dist/

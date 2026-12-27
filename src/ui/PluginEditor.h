@@ -4,6 +4,7 @@
 
 #include "../plugin/PluginProcessor.h"
 #include "NoteEditor.h"
+#include "Guide.h"
 
 class VocalChiefEditor : public juce::AudioProcessorEditor, private juce::Timer, public juce::FileDragAndDropTarget
 {
@@ -18,6 +19,10 @@ public:
     void fileDragExit (const juce::StringArray&) override { dragging = false; repaint(); }
     void filesDropped (const juce::StringArray&, int, int) override;
     void showNotes (bool);
+    enum class Topic { Tour, Live, Notes };
+    void showHelp (Topic);                  // la visita entera, MASTER LINK o el editor de notas
+    Guide& helpGuide() noexcept { return guide; }
+    static juce::File manual();             // el PDF, o un archivo vacío si no está
 
 private:
     // El control se declara antes que su conexión: así la conexión se destruye primero.
@@ -38,13 +43,18 @@ private:
     void addSlider (Fader&, const juce::String& id, juce::Colour);
     juce::Rectangle<int> stripArea (int v) const;
     void paintTrack (juce::Graphics&);
+    void addTooltips();
+    void helpMenu();
+    std::vector<Guide::Step> steps (Topic);
 
     VocalChiefProcessor& processor;
     Choice engineMode, key, scale, reg, midiMode, output;
     Fader leadLevel, gate, consonants, glide, natural, hardness, variation;
     Toggle align, trackLead, keyFromLive, chordsFromLive;
-    juce::TextButton captureButton, placeButton, clearButton, notesButton;
+    juce::TextButton captureButton, placeButton, clearButton, notesButton, helpButton;
     NoteEditor noteEditor;
+    Guide guide;
+    juce::TooltipWindow tooltips { this, 600 };
     juce::uint32 confirmUntil = 0; // capturar de nuevo borra los retoques: pide un segundo clic
     bool dragging = false;
     std::array<Strip, vc::numVoices> strips;
