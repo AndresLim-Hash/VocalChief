@@ -29,16 +29,18 @@ public:
         Nearest // marca más cercana (hasta medio periodo máximo por delante): menos desfase temporal
     };
 
-    void prepare (double sampleRate, Register reg, MarkChoice choice = MarkChoice::Nearest, PitchMethod method = PitchMethod::Voted)
+    void prepare (double sampleRate, Register reg, MarkChoice choice = MarkChoice::Nearest, PitchMethod method = PitchMethod::Voted,
+                  int lookahead = 0)
     {
+        ahead = std::max (0, lookahead);
         sr = sampleRate;
         tracker.prepare (sr, reg, method);
         tauMax = tracker.maxPeriod();
         look = choice == MarkChoice::Causal ? 0 : tauMax / 2;
-        delay = look + 4; // +4: margen de la interpolación cúbica
+        delay = look + 4 + ahead; // +4: margen de la interpolación cúbica
         unvoicedSpacing = (float) std::round (sr * 0.005);
         int size = 1;
-        while (size < 6 * tauMax + 8192)
+        while (size < 6 * tauMax + 8192 + ahead)
             size <<= 1;
         ring.assign ((size_t) size, 0.0f);
         mask = size - 1;
@@ -67,6 +69,7 @@ public:
         }
     }
 
+    /** Incluye el adelanto (`lookahead` de prepare): el análisis va esas muestras por delante de la síntesis. 0 en LIVE. */
     int latencySamples() const noexcept { return delay; }
 
     /** Solo para las voces que suben (Etapa 5, medido con voz real). `align`: corrección de fase de las marcas hacia el
@@ -172,7 +175,7 @@ private:
 
     void generateMarks (Stream& st, bool aligned) noexcept
     {
-        const double horizon = (double) (now + tauMax);
+        const double horizon = (double) (now - ahead + tauMax);
         while (st.next <= horizon)
         {
             const auto& f = tracker.frame();
@@ -213,7 +216,7 @@ private:
         double re = 0.0, im = 0.0, sum = 0.0;
         for (int i = 0; i < n; ++i)
         {
-            const double x = ring[(size_t) ((now - i) & mask)];
+            const double x = ring[(size_t) ((now - ahead - i) & mask)];
             const double e = x * x * (0.5 - 0.5 * hc);
             sum += e;
             re += e * c;
@@ -226,7 +229,7 @@ private:
         }
         if (sum <= 0.0 || re * re + im * im < 0.01 * sum * sum)
             return;
-        phaseAnchor = (double) now - std::atan2 (im, re) / w;
+        phaseAnchor = (double) (now - ahead) - std::atan2 (im, re) / w;
         phaseValid = true;
     }
 
@@ -307,7 +310,7 @@ private:
 
     double sr = 48000.0;
     PitchTracker tracker;
-    int tauMax = 0, look = 0, delay = 4, mask = 0;
+    int tauMax = 0, look = 0, delay = 4, ahead = 0, mask = 0;
     float unvoicedSpacing = 240.0f;
     std::vector<float> ring;
     std::array<Stream, 2> streams; // 0: por predicción; 1: alineadas con los pulsos

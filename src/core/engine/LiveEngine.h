@@ -45,9 +45,9 @@ public:
     static constexpr int numVoices = PsolaShifter::maxVoices;
     static constexpr int highestNote = 84; // C6 (D-052)
 
-    void prepare (double sampleRate, Register reg)
+    void prepare (double sampleRate, Register reg, int lookahead = 0)
     {
-        shifter.prepare (sampleRate, reg);
+        shifter.prepare (sampleRate, reg, PsolaShifter::MarkChoice::Nearest, PitchMethod::Voted, lookahead);
         sr = sampleRate;
         notes.prepare (sr / shifter.pitch().hopSize());
         envStep = (float) (1.0 / (0.010 * sr));
@@ -117,6 +117,8 @@ public:
     LeadState state() const noexcept { return leadState; }
     int leadNote() const noexcept { return leadState == LeadState::Silence ? -1 : lead; }
     const PitchFrame& pitch() const noexcept { return shifter.pitch().frame(); }
+    /** Transposición actual de la voz v en semitonos, con el glide aplicado. */
+    float voiceShift (int v) const noexcept { return voices[(size_t) v].current; }
     /** Nota que canta la voz v (-1 = callada). */
     int voiceNote (int v) const noexcept
     {

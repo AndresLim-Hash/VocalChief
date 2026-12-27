@@ -5,6 +5,8 @@
 - El estado guarda siempre todos los valores (KI-021).
 - VcHostTests: 62 comprobaciones; las nuevas de salto en bypass y de estado antiguo fallan con el código anterior.
 - Instalado en la carpeta VST3. No se ha vuelto a probar en Ableton.
+- D-075, D-076 y D-077 aprobadas por el usuario.
+- KI-018: `PsolaShifter` admite adelanto de análisis (0 en el plugin, sin cambios de sonido) y bancos `trio` y `escucha3` para comparar LIVE, 25 ms y HQ. `docs/poc/ETAPA5_LATENCIA_Y_CALIDAD.md`.
 
 ## [Etapa 5] 25-12-2026: motor de audio y análisis (0.5.0, pendiente de validar)
 - Nuevo `src/core/engine/LiveEngine.h`: un análisis, notas y cuatro voces PSOLA; modos Intervalo fijo, Diatónico y MIDI por voz; glide, puerta y nivel de consonantes.

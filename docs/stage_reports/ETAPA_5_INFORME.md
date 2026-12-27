@@ -67,7 +67,7 @@ A cambio, el error mediano al subir pasa de 1,3–3,4 a 1,9–4,8 cents.
 **No se ha medido:** otros DAW, micrófono real, sesiones largas, RTSan ni el hardware de referencia. Tampoco se ha pasado pluginval.
 
 ## 6. Decisiones adoptadas
-Propuestas, pendientes de tu aprobación:
+Aprobadas por el usuario el 27-12-2026:
 
 | Decisión | En pocas palabras |
 |---|---|

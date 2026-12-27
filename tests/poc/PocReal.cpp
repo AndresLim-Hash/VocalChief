@@ -825,6 +825,219 @@ void runLab (std::vector<Track> tracks)
         }
 }
 
+/** Tonalidad que mejor encaja con las notas anotadas. */
+vc::harmony::Scale bestKey (const Track& tr)
+{
+    // Tonalidad: la mayor o menor con más tiempo cantado dentro, a igualdad la que más canta su tónica y su 5ª.
+    std::array<double, 12> pc {};
+    for (double f : tr.f0)
+        if (f > 0.0) pc[(size_t) ((((int) std::lround (69.0 + 12.0 * std::log2 (f / 440.0))) % 12 + 12) % 12)] += 1.0;
+    vc::harmony::Scale key;
+    double best = -1.0;
+    for (int k = 0; k < 24; ++k)
+    {
+        const auto s = k < 12 ? vc::harmony::Scale::major (k) : vc::harmony::Scale::naturalMinor (k - 12);
+        double score = 0.3 * pc[(size_t) (k % 12)] + 0.15 * pc[(size_t) ((k + 7) % 12)];
+        for (int c = 0; c < 12; ++c) if (s.contains (c)) score += pc[(size_t) c];
+        if (score > best) { best = score; key = s; }
+    }
+    return key;
+}
+
+//==============================================================================
+// KI-018: ¿es la latencia lo que limita el sonido de LIVE? El mismo PSOLA con más adelanto, y el HQ con bloques cortos.
+struct TrioConfig { const char* name; double totalMs; HQ::Quality q; }; // totalMs < 0 = HQ; 0 = LIVE tal cual
+
+const TrioConfig kLive { "LIVE", 0.0, HQ::Quality::Short };
+const TrioConfig kHq80 { "HQ 80 ms", -1.0, HQ::Quality::Short };
+
+int lookaheadFor (const TrioConfig& c, const Track& tr)
+{
+    vc::PsolaShifter ps;
+    ps.prepare (tr.sr, tr.reg);
+    return c.totalMs > 0.0 ? std::max (0, (int) (c.totalMs * 0.001 * tr.sr) - ps.latencySamples()) : 0;
+}
+
+/** Cuatro voces con los modos dados. El HQ recibe en cada trama las mismas transposiciones que decide el motor LIVE, y la
+    misma atenuación de consonantes (25 %), alineada con su latencia. */
+int runTrio (const TrioConfig& c, const Track& tr, const std::array<vc::VoiceSetup, 4>& setup, const vc::harmony::Scale& key,
+             std::vector<float> (&out)[4])
+{
+    const size_t len = tr.x.size();
+    vc::LiveEngine e;
+    e.prepare (tr.sr, tr.reg, lookaheadFor (c, tr));
+    e.setScale (key);
+    e.setGate (0.00316f);
+    for (int v = 0; v < 4; ++v) e.setVoice (v, setup[(size_t) v]);
+    for (auto& o : out) o.assign (len, 0.0f);
+    if (c.totalMs >= 0.0)
+    {
+        float* outs[4] = { out[0].data(), out[1].data(), out[2].data(), out[3].data() };
+        e.process (tr.x.data(), outs, (int) len);
+        return e.latencySamples();
+    }
+    vc::HqShifter hq;
+    hq.prepare (tr.sr, c.q);
+    vc::PitchTracker pt;
+    pt.prepare (tr.sr, tr.reg, vc::PitchMethod::Voted);
+    const int hop = pt.hopSize(), half = pt.windowSize() / 2, lat = hq.latencySamples();
+    std::vector<float> scratch ((size_t) hop), voiced (len, 0.25f);
+    float* trash[4] = { scratch.data(), scratch.data(), scratch.data(), scratch.data() };
+    for (size_t pos = 0; pos < len; pos += (size_t) hop)
+    {
+        const int n = (int) std::min<size_t> ((size_t) hop, len - pos);
+        for (int v = 0; v < 4; ++v) hq.setVoice (v, true, e.voiceShift (v));
+        float* outs[4] = { out[0].data() + pos, out[1].data() + pos, out[2].data() + pos, out[3].data() + pos };
+        hq.process (tr.x.data() + pos, outs, n);
+        e.process (tr.x.data() + pos, trash, n);
+        if (e.pitch().voiced)
+        {
+            hq.setF0Hint (e.pitch().f0);
+            const long long at = (long long) pos + n - half;
+            for (long long i = std::max (0LL, at - hop / 2); i < std::min ((long long) len, at + hop / 2 + 1); ++i) voiced[(size_t) i] = 1.0f;
+        }
+    }
+    float g = 0.25f;
+    const float k = (float) std::exp (-1.0 / (0.004 * tr.sr));
+    for (size_t i = (size_t) lat; i < len; ++i)
+    {
+        g = k * g + (1.0f - k) * voiced[i - (size_t) lat];
+        for (auto& o : out) o[i] *= g;
+    }
+    return lat;
+}
+
+void runTrioLab (std::vector<Track> tracks)
+{
+    static const TrioConfig cfg[] = { kLive, { "PSOLA 15 ms", 15.0, HQ::Quality::Short }, { "PSOLA 25 ms", 25.0, HQ::Quality::Short },
+                                      { "PSOLA 35 ms", 35.0, HQ::Quality::Short }, { "HQ 30 ms", -1.0, HQ::Quality::Tiny },
+                                      { "HQ 45 ms", -1.0, HQ::Quality::Mid }, kHq80 };
+    std::sort (tracks.begin(), tracks.end(), [] (auto& a, auto& b) { return a.medianF0 < b.medianF0; });
+    std::vector<Track> pick;
+    const size_t want = std::min<size_t> (10, tracks.size());
+    for (size_t i = 0; i < want; ++i) pick.push_back (tracks[i * tracks.size() / want]);
+    for (auto& tr : pick) tr.x.resize (std::min (tr.x.size(), (size_t) (10.0 * tr.sr)));
+    constexpr int nCfg = (int) std::size (cfg);
+    const int semis[4] = { 4, 7, -5, -12 };
+    std::array<vc::VoiceSetup, 4> setup;
+    for (int v = 0; v < 4; ++v) setup[(size_t) v] = { vc::VoiceMode::Fixed, semis[v], 0 };
+    std::array<std::array<ShiftAcc, 4>, nCfg> acc;
+    std::array<std::vector<double>, nCfg> onset;
+    std::array<double, nCfg> ms {};
+    std::atomic<int> next { 0 };
+    std::vector<std::thread> pool;
+    for (int th = 0; th < 4; ++th) // el PC está compartido
+        pool.emplace_back ([&] {
+            for (int c; (c = next++) < nCfg;)
+                for (const auto& tr : pick)
+                {
+                    std::vector<float> out[4];
+                    const int delay = runTrio (cfg[c], tr, setup, {}, out);
+                    ms[(size_t) c] = std::max (ms[(size_t) c], 1000.0 * delay / tr.sr);
+                    for (int v = 0; v < 4; ++v) evalShift (tr, out[v], (float) semis[v], delay, acc[(size_t) c][(size_t) v]);
+                    // Entradas: nivel de los primeros 40 ms de cada tramo sonoro frente a la lead, respecto al resto del tramo.
+                    for (size_t i = 1; i + 1 < tr.t.size(); ++i)
+                    {
+                        if (tr.f0[i] <= 0.0 || tr.f0[i - 1] > 0.0 || ! tr.voicedOver (tr.t[i], tr.t[i] + 0.25)) continue;
+                        auto level = [&] (double a, double b) {
+                            double in = 1e-9, o = 1e-9;
+                            for (size_t s = (size_t) (a * tr.sr); s < (size_t) (b * tr.sr) && s + (size_t) delay < tr.x.size(); ++s)
+                            {
+                                in += (double) tr.x[s] * tr.x[s];
+                                o += (double) out[0][s + (size_t) delay] * out[0][s + (size_t) delay];
+                            }
+                            return 10.0 * std::log10 (o / in);
+                        };
+                        if (tr.t[i] + 0.25 < (double) (tr.x.size() - (size_t) delay) / tr.sr)
+                            onset[(size_t) c].push_back (level (tr.t[i], tr.t[i] + 0.04) - level (tr.t[i] + 0.08, tr.t[i] + 0.25));
+                    }
+                }
+        });
+    for (auto& t : pool) t.join();
+    std::printf ("| Variante | Latencia máx. | Intervalo | Error mediano | > 50 c | LSD LPC | Claridad | Nivel de las entradas (mediana) |\n|---|---|---|---|---|---|---|---|\n");
+    for (int c = 0; c < nCfg; ++c)
+        for (int v = 0; v < 4; ++v)
+        {
+            const auto& a = acc[(size_t) c][(size_t) v];
+            std::printf ("| %s | %.1f ms | %+d | %.1f c | %.1f %% | %.2f dB | %.3f | %+.1f dB |\n", cfg[c].name, ms[(size_t) c], semis[v], percentile (a.errs, 0.5),
+                         100.0 * (double) a.gross / (double) std::max<size_t> (1, a.errs.size()), a.segs ? a.lpcP / a.segs : 0.0,
+                         a.clar / (double) std::max (1LL, a.clarN), onset[(size_t) c].empty() ? 0.0 : percentile (onset[(size_t) c], 0.5));
+        }
+}
+
+//==============================================================================
+/** KI-018, escucha a ciegas de tres versiones: LIVE, PSOLA con 25 ms en total y HQ de 80 ms. Mismas notas y consonantes, mismo
+    nivel y retardo compensado: solo se compara el sonido. */
+void runTrioListen (std::vector<Track>& tracks, const std::string& label, const std::string& audioDir)
+{
+    std::sort (tracks.begin(), tracks.end(), [] (auto& a, auto& b) { return a.medianF0 < b.medianF0; });
+    const char* tag[3] = { "grave", "media", "aguda" };
+    const size_t pick[3] = { 0, tracks.size() / 2, tracks.size() - 1 };
+    const TrioConfig cfg[3] = { kLive, { "PSOLA 25 ms", 25.0, HQ::Quality::Short }, kHq80 };
+    const char* names[3] = { "live", "intermedia", "hq" };
+    const float pans[4] = { -0.5f, 0.5f, -0.2f, 0.2f };
+    const int degrees[4] = { 4, 2, -3, -7 };
+    for (int p = 0; p < 3; ++p)
+    {
+        Track tr = tracks[pick[p]];
+        const auto first = std::find_if (tr.f0.begin(), tr.f0.end(), [] (double f) { return f > 0.0; });
+        const size_t from = (size_t) (std::max (0.0, tr.t[(size_t) (first - tr.f0.begin())] - 0.3) * tr.sr);
+        const size_t len = std::min (tr.x.size() - from, (size_t) (8.0 * tr.sr));
+        tr.x.resize (std::min (tr.x.size(), from + len));
+        tr.x.resize (from + len + (size_t) (0.2 * tr.sr), 0.0f);
+        const std::string base = audioDir + "/E5B_" + label + "_" + tag[p];
+        double eIn = 1e-9;
+        for (size_t i = 0; i < len; ++i) eIn += (double) tr.x[from + i] * tr.x[from + i];
+        std::vector<std::vector<float>> solo (3), mix (3);
+        for (int c = 0; c < 3; ++c)
+        {
+            std::array<vc::VoiceSetup, 4> dia;
+            for (int v = 0; v < 4; ++v) dia[(size_t) v] = { vc::VoiceMode::Diatonic, 0, degrees[v] };
+            std::vector<float> h[4];
+            const size_t delay = (size_t) runTrio (cfg[c], tr, dia, bestKey (tr), h);
+            solo[(size_t) c].assign (len, 0.0f);
+            mix[(size_t) c].assign (2 * len, 0.0f);
+            for (int v = 0; v < 4; ++v)
+            {
+                double e = 1e-9;
+                for (size_t i = 0; i < len; ++i) e += (double) h[v][from + i + delay] * h[v][from + i + delay];
+                const float g = (float) std::sqrt (eIn / e), angle = (pans[v] * 0.5f + 0.5f) * 1.5707963f;
+                for (size_t i = 0; i < len; ++i)
+                {
+                    const float y = g * h[v][from + i + delay];
+                    if (v == 1) solo[(size_t) c][i] = 0.8f * y;
+                    mix[(size_t) c][2 * i] += 0.5f * y * std::cos (angle);
+                    mix[(size_t) c][2 * i + 1] += 0.5f * y * std::sin (angle);
+                }
+            }
+            for (size_t i = 0; i < 2 * len; ++i) mix[(size_t) c][i] += tr.x[from + i / 2];
+        }
+        // Una sola ganancia por grupo: si una versión pica más, no puede quedar más baja que las otras.
+        for (auto* group : { &solo, &mix })
+        {
+            // Mismo volumen total: al sumar las voces, las fases lo mueven hasta 1 dB.
+            for (auto& y : *group)
+            {
+                double e = 1e-9, ref = 1e-9;
+                for (float v : y) e += (double) v * v;
+                for (float v : (*group)[0]) ref += (double) v * v;
+                if (&y != &(*group)[0]) for (auto& v : y) v *= (float) std::sqrt (ref / e);
+            }
+            float peak = 1e-6f;
+            for (auto& y : *group) for (float v : y) peak = std::max (peak, std::abs (v));
+            const float g = std::min (1.0f, 0.95f / peak);
+            for (int c = 0; c < 3; ++c)
+            {
+                for (auto& v : (*group)[(size_t) c]) v *= g;
+                poc::writeWav (base + (group == &solo ? "_tercera_" : "_armonia_") + names[c] + ".wav", (*group)[(size_t) c], group == &solo ? 1 : 2, (int) tr.sr);
+            }
+        }
+        std::vector<float> dry (tr.x.begin() + (long) from, tr.x.begin() + (long) (from + len));
+        poc::writeWav (base + "_original.wav", dry, 1, (int) tr.sr);
+        std::printf ("%s: %s, %s, %.1f s\n", base.c_str(), tr.name.c_str(), vc::registerName (tr.reg), (double) len / tr.sr);
+    }
+}
+
 //==============================================================================
 /** Etapa 5, escucha a ciegas: original, versión PoC-3 y versión nueva de cada intervalo (8 s, mismo nivel), y la armonía
     completa del motor LIVE en la tonalidad que mejor encaja con las notas anotadas. */
@@ -865,19 +1078,7 @@ void runListen (std::vector<Track>& tracks, const std::string& label, const std:
                 save (std::to_string ((int) semis[v]) + (o == &before[v] ? "_antes" : "_nueva"), y, 1);
             }
 
-        // Tonalidad: la mayor o menor con más tiempo cantado dentro, a igualdad la que más canta su tónica y su 5ª.
-        std::array<double, 12> pc {};
-        for (double f : tr.f0)
-            if (f > 0.0) pc[(size_t) ((((int) std::lround (69.0 + 12.0 * std::log2 (f / 440.0))) % 12 + 12) % 12)] += 1.0;
-        vc::harmony::Scale key;
-        double best = -1.0;
-        for (int k = 0; k < 24; ++k)
-        {
-            const auto s = k < 12 ? vc::harmony::Scale::major (k) : vc::harmony::Scale::naturalMinor (k - 12);
-            double score = 0.3 * pc[(size_t) (k % 12)] + 0.15 * pc[(size_t) ((k + 7) % 12)];
-            for (int c = 0; c < 12; ++c) if (s.contains (c)) score += pc[(size_t) c];
-            if (score > best) { best = score; key = s; }
-        }
+        const auto key = bestKey (tr);
         vc::LiveEngine engine;
         engine.prepare (tr.sr, tr.reg);
         engine.setScale (key);
@@ -1077,6 +1278,16 @@ int main (int argc, char** argv)
     if (argc > 4 && std::string (argv[4]) == "lab")
     {
         runLab (tracks);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "escucha3")
+    {
+        runTrioListen (tracks, label, audioDir);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "trio")
+    {
+        runTrioLab (tracks);
         return 0;
     }
     if (argc > 4 && std::string (argv[4]) == "hq")

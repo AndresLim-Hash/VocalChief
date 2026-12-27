@@ -21,7 +21,9 @@ public:
     {
         Default, // bloque 120 ms, salto 30 ms
         Cheaper, // bloque 100 ms, salto 40 ms, cálculo repartido (más latencia, menos CPU de pico)
-        Short    // bloque 80 ms, salto 20 ms: menos latencia, peor resolución en graves
+        Short,   // bloque 80 ms, salto 20 ms: menos latencia, peor resolución en graves
+        Mid,     // bloque 45 ms: solo para comparar (KI-018)
+        Tiny     // bloque 30 ms: solo para comparar (KI-018)
     };
 
     void prepare (double sampleRate, Quality q = Quality::Default, Formants f = Formants::CompensateWithF0, bool matchLevel = true)
@@ -36,7 +38,10 @@ public:
             else if (q == Quality::Cheaper)
                 s.presetCheaper (1, (float) sampleRate);
             else
-                s.configure (1, (int) (sampleRate * 0.08), (int) (sampleRate * 0.02));
+            {
+                const double block = q == Quality::Short ? 0.08 : q == Quality::Mid ? 0.045 : 0.03;
+                s.configure (1, (int) (sampleRate * block), (int) (sampleRate * block * 0.25));
+            }
             s.setFormantFactor (1.0f, f != Formants::Off);
         }
         latency = st[0].inputLatency() + st[0].outputLatency();
