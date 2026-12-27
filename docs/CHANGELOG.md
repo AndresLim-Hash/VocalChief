@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.1] 27-12-2026: correcciones tras Ableton
+- El bypass propio funde las armonías en vez de cortarlas (KI-020); el motor sigue analizando en bypass.
+- El estado guarda siempre todos los valores (KI-021).
+- VcHostTests: 62 comprobaciones; las nuevas de salto en bypass y de estado antiguo fallan con el código anterior.
+- Instalado en la carpeta VST3. No se ha vuelto a probar en Ableton.
+
 ## [Etapa 5] 25-12-2026: motor de audio y análisis (0.5.0, pendiente de validar)
 - Nuevo `src/core/engine/LiveEngine.h`: un análisis, notas y cuatro voces PSOLA; modos Intervalo fijo, Diatónico y MIDI por voz; glide, puerta y nivel de consonantes.
 - Plugin: la lead estéreo pasa intacta; niveles, panorama, tonalidad, tesitura y alineación de la lead; ventana de trabajo con el análisis de la voz.

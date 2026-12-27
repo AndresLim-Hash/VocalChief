@@ -452,6 +452,48 @@ void testClicks()
     check (moving < 1.6f * still, "Sin clics al cambiar modos, notas, niveles y salidas: salto máximo "_u + juce::String (moving, 4) + " (en reposo " + juce::String (still, 4) + ")");
 }
 
+void testBypass()
+{
+    // Con la lead en senoide, el bypass conmutado cada 100 ms no puede dar saltos mayores que las propias voces.
+    std::vector<float> sine ((size_t) (3.0 * sr));
+    for (size_t i = 0; i < sine.size(); ++i)
+        sine[i] = 0.3f * (float) std::sin (juce::MathConstants<double>::twoPi * 220.0 * (double) i / sr) * (float) std::min (1.0, (double) i / 2400.0);
+    auto step = [&] (bool toggling) {
+        auto p = make (0);
+        set (*p, "leadLevel", -6.0f);
+        for (int v = 1; v <= 4; ++v) set (*p, "h" + juce::String (v) + "Level", 0.0f);
+        float worst = 0.0f, last = 0.0f;
+        for (size_t pos = 0, k = 0; pos + 480 <= sine.size(); pos += 480, ++k)
+        {
+            const std::vector<float> in (sine.begin() + (long) pos, sine.begin() + (long) pos + 480);
+            const auto out = run (*p, in, { 480 }, {}, toggling && (k / 10) % 2 == 1);
+            for (int i = 0; i < 480; ++i)
+            {
+                worst = std::max (worst, std::abs (out.getSample (0, i) - last));
+                last = out.getSample (0, i);
+            }
+        }
+        return worst;
+    };
+    const float still = step (false), moving = step (true);
+    check (moving < 1.2f * still, "Sin clics al conmutar el bypass en marcha: salto máximo "_u + juce::String (moving, 4) + " (sin conmutar " + juce::String (still, 4) + ")");
+
+    auto p = make (15);
+    set (*p, "outputMode", 1);
+    set (*p, "leadLevel", -12.0f);
+    const auto la3 = steady (0.5, hz (57));
+    run (*p, la3, { block });
+    run (*p, la3, { block }, {}, true);
+    const auto out = run (*p, la3, { block }, {}, true);
+    float diff = 0.0f, aux = 0.0f;
+    for (int i = 0; i < out.getNumSamples(); ++i)
+    {
+        diff = std::max (diff, std::abs (out.getSample (0, i) - la3[(size_t) i]));
+        for (int v = 1; v <= 4; ++v) aux = std::max (aux, std::abs (out.getSample (outChannel (*p, v), i)));
+    }
+    check (diff == 0.0f && aux == 0.0f, "En bypass sale la lead original y H1-H4 callan");
+}
+
 void testChunking()
 {
     std::mt19937 rng (7);
@@ -566,6 +608,20 @@ void testState()
         }
     }
     check (same, "El estado guardado se recupera igual en otra instancia (" + juce::String (a->getParameters().size()) + " parámetros)"_u);
+    // Un estado antiguo sin algunos parámetros (como los de la 0.0.9) debe volver a guardarse con todos los valores.
+    juce::XmlElement old ("vacio");
+    if (auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize()))
+        old = *xml;
+    old.deleteAllChildElements();
+    juce::MemoryBlock oldState, saved;
+    juce::AudioProcessor::copyXmlToBinary (old, oldState);
+    auto migrated = make (0);
+    migrated->setStateInformation (oldState.getData(), (int) oldState.getSize());
+    migrated->getStateInformation (saved);
+    int withValue = 0;
+    if (auto xml = juce::AudioProcessor::getXmlFromBinary (saved.getData(), (int) saved.getSize()))
+        for (auto* e : xml->getChildIterator()) withValue += e->hasAttribute ("value");
+    check (withValue == migrated->getParameters().size(), "Un estado antiguo se vuelve a guardar con los valores de f\u00e1brica ("_u + juce::String (withValue) + ")");
     b->setStateInformation ("basura", 6);
     check (true, "Estado corrupto: no rompe");
 }
@@ -605,7 +661,7 @@ int main (int argc, char** argv)
     }
     std::printf ("VcHostTests: Etapa 5, modo LIVE\n\n");
     for (auto* test : { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems,
-                        testClicks, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
+                        testClicks, testBypass, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
         test();
     std::printf ("\n%d correctas, %d fallos\n", passes, failures);
     return failures == 0 ? 0 : 1;

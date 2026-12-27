@@ -1,6 +1,6 @@
 # INFORME DE ETAPA — Etapa 5: Motor de audio y análisis vocal
 
-Fecha: 25-12-2026 · Versión: 0.5.0 · Estado: **pendiente de validación del usuario**
+Fecha: 25-12-2026 · Versión: 0.5.1 (medidas de Ableton hechas con la 0.5.0) · Estado: **pendiente de validación del usuario**
 
 ## 1. Objetivos iniciales
 Primera versión funcional de VocalChief: recibe la voz, la analiza y canta hasta cuatro armonías en tiempo real, en VST3 y Standalone, sin clics, pérdidas de audio ni bloqueos.
@@ -43,7 +43,7 @@ A cambio, el error mediano al subir pasa de 1,3–3,4 a 1,9–4,8 cents.
 
 | Plugin | Valor |
 |---|---|
-| Pruebas automáticas | 59 de 59 |
+| Pruebas automáticas | 62 de 62 (0.5.1) |
 | CPU con 4 voces | 1,7–2,9 % de un núcleo (límite, 15 %) |
 | Latencia de las armonías | 3,2 ms Aguda, 4,7 ms Media, 7,0 ms Grave (límite, 10 ms) |
 | Reservas de memoria al procesar | 0 en 2000 bloques |
@@ -62,7 +62,7 @@ A cambio, el error mediano al subir pasa de 1,3–3,4 a 1,9–4,8 cents.
 | Cambios en marcha: modo, tonalidad, nivel y alineación | ✅ la latencia espera a parar |
 | Guardar y reabrir | ✅ |
 | 55 s en bucle | ✅ memoria estable, sin errores en el registro de Live |
-| Encender y apagar el plugin en marcha | ⚠️ salto en 3 de 20 cambios; Live funde en 1 ms (KI-020) |
+| Encender y apagar el plugin en marcha | ⚠️ salto en 3 de 20 cambios; Live funde en 1 ms (KI-020). El bypass propio se corrigió en la 0.5.1 |
 
 **No se ha medido:** otros DAW, micrófono real, sesiones largas, RTSan ni el hardware de referencia. Tampoco se ha pasado pluginval.
 

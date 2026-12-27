@@ -80,11 +80,12 @@ private:
     int latencyOf (const Setup& s) const { return s.align ? engines[(size_t) s.reg].latencySamples() : 0; }
     void updateBusInfo();
     void readTransport();
-    void readParameters();
+    void process (juce::AudioBuffer<float>&, juce::MidiBuffer&, bool bypassed);
+    void readParameters (bool bypassed);
     void handleMidi (const juce::MidiMessage&);
     void assignVoiceNotes();
     void copyLead (const juce::AudioBuffer<float>& mainIn, int pos, int n);
-    void writeLead (juce::AudioBuffer<float>& mainOut, int pos, int n, bool useLevel);
+    void writeLead (juce::AudioBuffer<float>& mainOut, int pos, int n);
 
     static constexpr int chunk = 512;                    // trozo interno: admite bloques del host de cualquier tamaño
 

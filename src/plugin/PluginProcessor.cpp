@@ -241,7 +241,7 @@ void VocalChiefProcessor::readTransport()
     telemetry.nonRealtime = isNonRealtime();
 }
 
-void VocalChiefProcessor::readParameters()
+void VocalChiefProcessor::readParameters (bool bypassed)
 {
     const auto wanted = requestedSetup();
     telemetry.latencyPending = wanted.reg != appliedRegister.load() || wanted.align != appliedAlign.load();
@@ -273,7 +273,7 @@ void VocalChiefProcessor::readParameters()
         const auto& p = voiceParams[(size_t) v];
         engine.setVoice (v, { (vc::VoiceMode) juce::roundToInt (p.mode->load()), juce::roundToInt (p.semitones->load()),
                               juce::roundToInt (p.degrees->load()) + firstDegree });
-        const float level = gainOf (p.level->load());
+        const float level = bypassed ? 0.0f : gainOf (p.level->load());
         // Una voz sale por su Hn solo si el host la ha conectado; si no, por la principal: nunca se pierde (KI-017).
         const bool toAux = stems && v + 1 < getBusCount (false) && getChannelCountOfBus (false, v + 1) > 0;
         const float angle = (p.pan->load() * 0.005f + 0.5f) * juce::MathConstants<float>::halfPi;   // potencia constante
@@ -285,7 +285,7 @@ void VocalChiefProcessor::readParameters()
             onMain |= 1 << v;
     }
     telemetry.voicesOnMain = onMain;
-    aim (leadGain, gainOf (leadLevelParam->load()));
+    aim (leadGain, bypassed ? 1.0f : gainOf (leadLevelParam->load()));
     snapGains = false;
 }
 
@@ -305,7 +305,7 @@ void VocalChiefProcessor::copyLead (const juce::AudioBuffer<float>& mainIn, int 
     Ops::multiply (mono, 0.5f, n);
 }
 
-void VocalChiefProcessor::writeLead (juce::AudioBuffer<float>& mainOut, int pos, int n, bool useLevel)
+void VocalChiefProcessor::writeLead (juce::AudioBuffer<float>& mainOut, int pos, int n)
 {
     const int latency = appliedLatency.load(), size = delayLine.getNumSamples();
     auto* outL = mainOut.getWritePointer (0, pos);
@@ -320,14 +320,16 @@ void VocalChiefProcessor::writeLead (juce::AudioBuffer<float>& mainOut, int pos,
         dr[delayWrite] = inR[i];
         int r = delayWrite - latency;
         if (r < 0) r += size;
-        const float g = useLevel ? leadGain.getNextValue() : 1.0f;
+        const float g = leadGain.getNextValue();
         outL[i] = dl[r] * g;
         outR[i] = dr[r] * g;
         if (++delayWrite >= size) delayWrite = 0;
     }
 }
 
-void VocalChiefProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void VocalChiefProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) { process (buffer, midi, false); }
+
+void VocalChiefProcessor::process (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi, bool bypassed)
 {
     juce::ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
@@ -335,7 +337,7 @@ void VocalChiefProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     if (numSamples > telemetry.maxBlockSeen.load())
         telemetry.maxBlockSeen = numSamples;
     readTransport();
-    readParameters();
+    readParameters (bypassed);
 
     // Sidechain: solo se mide (la fuente Auto llega en la Etapa 6). Antes de escribir, porque comparte canales con la salida.
     double sc = 0.0;
@@ -387,7 +389,7 @@ void VocalChiefProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         for (int v = 0; v < vc::numVoices; ++v)
             voices[v] = voiceScratch.getWritePointer (v);
         engine.process (mono, voices, n);
-        writeLead (mainOut, pos, n, true);
+        writeLead (mainOut, pos, n);
 
         for (int v = 0; v < vc::numVoices; ++v)
         {
@@ -420,29 +422,22 @@ void VocalChiefProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         telemetry.voiceNote[v] = engine.voiceNote (v);
 }
 
-void VocalChiefProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void VocalChiefProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
-    // El bypass respeta la latencia declarada (fallo encontrado en apeSCape): la lead sale con el mismo retraso.
-    const auto mainIn = getBusBuffer (buffer, true, 0);
-    auto mainOut = getBusBuffer (buffer, false, 0);
-    for (int pos = 0; pos < buffer.getNumSamples(); pos += chunk)
-    {
-        const int n = std::min (chunk, buffer.getNumSamples() - pos);
-        copyLead (mainIn, pos, n);
-        for (int b = 0; b < getBusCount (false); ++b)
-        {
-            auto bus = getBusBuffer (buffer, false, b);
-            for (int c = 0; c < bus.getNumChannels(); ++c)
-                bus.clear (c, pos, n);
-        }
-        writeLead (mainOut, pos, n, false);
-    }
+    // Mismo camino que en marcha: la lead respeta la latencia declarada y las armonías se funden en vez de cortarse (KI-020).
+    // El motor sigue analizando, así que al volver las voces entran ya en su nota.
+    process (buffer, midi, true);
 }
 
 void VocalChiefProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto tree = state.copyState();
     tree.setProperty ("stateVersion", 2, nullptr);
+    // JUCE deja sin valor los parámetros que siguen en el de fábrica: se escriben todos, para que cambiar un valor de
+    // fábrica en otra versión no altere los proyectos guardados (KI-021).
+    for (auto child : tree)
+        if (auto* value = state.getRawParameterValue (child["id"].toString()))
+            child.setProperty ("value", value->load(), nullptr);
     if (auto xml = tree.createXml())
         copyXmlToBinary (*xml, dest);
 }
