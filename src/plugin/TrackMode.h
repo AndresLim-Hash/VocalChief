@@ -10,6 +10,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace vc
 {
@@ -53,6 +54,46 @@ public:
     struct Overview { std::vector<float> peaks; double start = 0.0, seconds = 0.0; int notes = 0; };
     std::shared_ptr<const Overview> overview() const;
 
+    //== Notas (hilo de mensajes). La lista es la propuesta por el análisis más los retoques del usuario.
+    struct VoiceEdit
+    {
+        int note = -1;         // nota fijada a mano; -1 = la que toque por tonalidad e intervalo
+        float vibrato = 1.0f;  // movimiento propio: 0 = plana, 1 = el cantado, 2 = el doble
+        float gain = 0.0f;     // dB
+        float timbre = 0.0f;   // semitonos de formantes: negativo, más grave
+        bool mute = false;
+        bool operator== (const VoiceEdit&) const = default;
+    };
+    struct EditNote
+    {
+        track::Note sung;
+        bool corrected = false; // la nota cantada la ha corregido el usuario
+        std::array<VoiceEdit, (size_t) numVoices> voice {};
+        bool operator== (const EditNote&) const = default;
+    };
+    using NoteList = std::vector<EditNote>;
+    struct Score { track::Contour contour; float tuning = 0.0f; NoteList automatic; };
+    static constexpr float minGain = -24.0f, maxGain = 12.0f, maxTimbre = 6.0f;
+
+    std::shared_ptr<const Score> score() const;    // nullptr mientras no haya notas
+    std::shared_ptr<const NoteList> notes() const;
+    bool edited() const;                           // hay retoques
+    bool edit (NoteList);                          // un paso de deshacer; false si no cambia nada
+    bool canUndo() const;
+    bool canRedo() const;
+    void undo();
+    void redo();
+    Settings settings() const { return read(); }
+
+    /** Nota automática de una voz para una nota cantada; -1 si la voz no canta en este modo. */
+    static int proposal (const Settings&, int voice, int sung);
+    /** Lo que canta esa voz, con los retoques (no mira el silencio). */
+    static int noteFor (const Settings&, int voice, const EditNote&);
+    /** Parte la nota `index` en la trama `frame` (la primera de la segunda mitad). */
+    static bool cut (NoteList&, const Score&, int index, int frame);
+    /** Une las notas de `first` a `last` en una. */
+    static bool join (NoteList&, const Score&, int first, int last);
+
     //== Hilo de audio
     struct Position { bool playing = false; long long sample = 0; };
     /** Captura y reproduce. Devuelve true si la salida da un salto (cursor movido, parada o voces nuevas) y hay que suavizarlo. */
@@ -70,11 +111,19 @@ private:
     struct Capture { std::vector<float> data; long long start = 0; int written = 0; double rate = 48000.0; bool done = false; };
     struct Source { std::vector<float> x; double rate = 48000.0; };
     struct Span { long long from, to; int lead; std::array<int, (size_t) numVoices> note; };
+    struct Made // cómo se hizo una voz, para rehacer solo lo que cambie
+    {
+        track::VoicePlan plan;
+        track::Method method = track::Method::Hq;
+        float human = 0.0f;
+        std::vector<float> tone, raw; // `raw`: a la frecuencia de lo capturado, si no es la del host
+    };
     struct Rendered
     {
         Settings settings;
         long long start = 0;
         std::array<std::shared_ptr<const std::vector<float>>, (size_t) numVoices> voice;
+        std::array<std::shared_ptr<const Made>, (size_t) numVoices> made;
         std::shared_ptr<const std::vector<float>> reference;
         std::vector<Span> spans;
     };
@@ -83,6 +132,10 @@ private:
     bool takeInput();
     void useSource (Source&&, double start, bool isNew);
     void analyseSource();
+    track::VoicePlan planFor (const Settings&, const NoteList&, int voice) const;
+    void setNotes (std::shared_ptr<const NoteList>);           // con inputLock tomado
+    void useStoredNotes();                                     // con inputLock tomado
+    void travel (std::vector<std::shared_ptr<const NoteList>>& from, std::vector<std::shared_ptr<const NoteList>>& to);
     void renderVoices (const Settings&);
     void publish (std::unique_ptr<Rendered>);
     const Rendered* acquire() noexcept;
@@ -103,12 +156,15 @@ private:
     double startWanted = -1.0, savedStart = 0.0;
     std::shared_ptr<const juce::MemoryBlock> savedAudio;
     std::shared_ptr<const Overview> view;
+    std::shared_ptr<const Score> tune;
+    std::shared_ptr<const NoteList> list;
+    juce::MemoryBlock storedNotes;                     // retoques leídos de un proyecto, hasta que haya análisis
+    std::vector<std::shared_ptr<const NoteList>> past, future;
+    std::atomic<int> notesAsked { 0 }, notesDone { 0 };
 
     // Solo el hilo de trabajo
     Source source;
     double start = 0.0, renderedRate = 0.0, renderedStart = 0.0;
-    track::Contour contour;
-    std::vector<track::Note> notes;
 
     std::atomic<int> stage { (int) Status::Empty }, trouble { 0 };
     std::atomic<int> pending { 0 };                    // peticiones sin atender

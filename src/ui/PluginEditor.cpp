@@ -1,30 +1,5 @@
 #include "PluginEditor.h"
-
-namespace Theme
-{
-// Tokens neutros y de módulo de la familia (copiados de Reanima/Source/Look.h, commit f8f27c4).
-const juce::Colour bg { 0xff0c0e12 }, panelTop { 0xff1c2029 }, panel { 0xff151820 }, panelEdge { 0xff2b313d };
-const juce::Colour well { 0xff08090c }, text { 0xffe6eaf1 }, dim { 0xff8b94a6 };
-const juce::Colour accent { 0xff3fc8ff }, good { 0xff7be08a }, accent2 { 0xffff9a3c }, violet { 0xffb79bff };
-const juce::Colour pink { 0xffff86b4 }, silver { 0xffc3cddd }, warning { 0xffffd257 }, danger { 0xffff4d4d };
-
-inline juce::Colour voice (int i)
-{
-    static const juce::Colour c[] = { accent, good, accent2, violet };
-    return c[juce::jlimit (0, 3, i)];
-}
-
-inline juce::Font font (float size, bool bold = false)
-{
-    const int style = bold ? juce::Font::bold : juce::Font::plain;
-   #if JUCE_WINDOWS
-    return juce::FontOptions ("Segoe UI", size, style);
-   #else
-    return juce::FontOptions (size, style);
-   #endif
-}
-inline juce::Font caps (float size) { return font (size, true).withExtraKerningFactor (0.08f); }
-}
+#include "Theme.h"
 
 namespace
 {
@@ -53,10 +28,10 @@ void row (juce::Graphics& g, juce::Rectangle<int>& area, const juce::String& nam
     g.drawText (value, line, juce::Justification::centredLeft);
 }
 
-juce::String noteName (int n) { return n < 0 ? juce::String (juce::String::fromUTF8 ("—")) : juce::MidiMessage::getMidiNoteName (n, true, true, 4); }
+using Theme::noteName;
 }
 
-VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEditor (p), processor (p)
+VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEditor (p), processor (p), noteEditor (p.track, [&p] { return p.songSeconds(); }, [&p] { return p.telemetry.playing.load(); })
 {
     addChoice (engineMode, "mode");
     addChoice (key, "key");
@@ -91,13 +66,20 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
     button (captureButton, "Capturar", [this] {
         const auto s = processor.track.status();
         if (s == vc::TrackMode::Status::Armed || s == vc::TrackMode::Status::Capturing) processor.track.stopCapture();
-        else processor.track.arm();
+        else if (processor.track.edited() && juce::Time::getMillisecondCounter() > confirmUntil)
+            confirmUntil = juce::Time::getMillisecondCounter() + 4000;
+        else
+        {
+            confirmUntil = 0;
+            processor.track.arm();
+        }
     });
     button (placeButton, "Colocar en el cursor", [this] { processor.track.setStart (processor.songSeconds()); });
     button (clearButton, "Quitar voz", [this] {
         if (processor.track.overview() != nullptr) processor.track.clear();
         else                                       processor.track.recover();
     });
+    button (notesButton, "Editar notas", [this] { showNotes (! noteEditor.isVisible()); });
     for (int v = 0; v < vc::numVoices; ++v)
     {
         auto& s = strips[(size_t) v];
@@ -108,12 +90,24 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
         addSlider (s.level, id + "Level", Theme::voice (v));
         addSlider (s.pan, id + "Pan", Theme::voice (v));
     }
+    addChildComponent (noteEditor); // el último: tapa el resto cuando se abre
     setSize (900, 600);
     timerCallback();
     startTimerHz (20);
 }
 
 VocalChiefEditor::~VocalChiefEditor() { stopTimer(); }
+
+void VocalChiefEditor::showNotes (bool on)
+{
+    noteEditor.setVisible (on);
+    if (on)
+    {
+        noteEditor.refresh();
+        noteEditor.grabKeyboardFocus();
+    }
+    timerCallback();
+}
 
 void VocalChiefEditor::addChoice (Choice& c, const juce::String& id)
 {
@@ -158,12 +152,17 @@ void VocalChiefEditor::timerCallback()
         c->setVisible (tracking);
     const auto s = processor.track.status();
     const bool busy = s == vc::TrackMode::Status::Armed || s == vc::TrackMode::Status::Capturing, has = processor.track.overview() != nullptr;
-    captureButton.setButtonText (s == vc::TrackMode::Status::Armed ? "Cancelar" : busy ? "Terminar captura" : has ? "Capturar de nuevo" : "Capturar");
+    captureButton.setButtonText (s == vc::TrackMode::Status::Armed ? "Cancelar" : busy ? "Terminar captura" : juce::Time::getMillisecondCounter() < confirmUntil ? juce::String::fromUTF8 ("¿Borrar retoques?") : has ? "Capturar de nuevo" : "Capturar");
     captureButton.setColour (juce::TextButton::buttonColourId, busy ? Theme::danger.darker (0.4f) : Theme::well);
     placeButton.setEnabled (has && ! busy);
     const bool recoverable = ! has && processor.track.canRecover();
     clearButton.setButtonText (recoverable ? "Recuperar voz" : "Quitar voz");
     clearButton.setEnabled ((has || recoverable) && ! busy);
+    if (! tracking && noteEditor.isVisible()) noteEditor.setVisible (false);
+    notesButton.setVisible (tracking);
+    notesButton.setEnabled (noteEditor.isVisible() || processor.track.score() != nullptr);
+    notesButton.setButtonText (noteEditor.isVisible() ? "Volver" : "Editar notas");
+    if (noteEditor.isVisible()) noteEditor.refresh();
     repaint();
 }
 
@@ -203,6 +202,8 @@ void VocalChiefEditor::resized()
     captureButton.setBounds (34, 174, 130, 24);
     placeButton.setBounds (172, 174, 150, 24);
     clearButton.setBounds (330, 174, 102, 24);
+    notesButton.setBounds (454, 18, 110, 26);
+    noteEditor.setBounds (0, 60, 900, 540);
 }
 
 void VocalChiefEditor::paint (juce::Graphics& g)
@@ -319,7 +320,8 @@ void VocalChiefEditor::paint (juce::Graphics& g)
     if (tracking)
     {
         g.drawFittedText (u8 ("1. Pulsa «Capturar» y reproduce la canción: el plugin guarda la voz de esta pista. También puedes arrastrar un archivo de audio.\n"
-                              "2. Elige tonalidad e intervalos. Al cambiarlos, las voces se vuelven a calcular.\n\n"
+                              "2. Elige tonalidad e intervalos.\n"
+                              "3. «Editar notas», arriba: corrige las que no te gusten.\n\n"
                               "Afinación dura: 0 % conserva tu vibrato; 100 % clava cada nota.\n"
                               "Variación: cada voz entra y afina un poco a su aire."), help, juce::Justification::topLeft, 10);
         return;
@@ -379,7 +381,7 @@ void VocalChiefEditor::paintTrack (juce::Graphics& g)
     }
     g.setFont (Theme::font (13.0f));
     g.setColour (dragging ? Theme::good : colour);
-    g.drawText (dragging ? u8 ("Suelta el audio: se coloca en el cursor de la canción") : text, area.getX() + 90, area.getY() + 7, area.getWidth() - 104, 18, juce::Justification::centredRight);
+    g.drawText (dragging ? (processor.track.edited() ? u8 ("Suelta el audio: sustituye la voz y borra los retoques") : u8 ("Suelta el audio: se coloca en el cursor de la canción")) : text, area.getX() + 90, area.getY() + 7, area.getWidth() - 104, 18, juce::Justification::centredRight);
 
     const auto wave = juce::Rectangle<float> (34.0f, 98.0f, 398.0f, 68.0f);
     g.setColour (Theme::well);

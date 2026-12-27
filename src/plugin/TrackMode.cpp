@@ -8,6 +8,87 @@ namespace
 {
 constexpr char blobTag[8] = { 'V', 'C', 'P', 'I', 'S', 'T', 'A', '1' };
 struct BlobHeader { double start, scale; juce::int64 bytes; };
+constexpr char notesTag[8] = { 'V', 'C', 'N', 'O', 'T', 'A', 'S', '1' }; // detrás del audio; la 0.6.x lo ignora
+constexpr size_t noteBytes = 24 + 20 * (size_t) TrackMode::numVoices, maxHistory = 200;
+
+/** Retoques en segundos, para que no dependan del paso del análisis. */
+juce::MemoryBlock packNotes (const TrackMode::NoteList& list, double hop)
+{
+    juce::MemoryBlock b;
+    juce::MemoryOutputStream o (b, false);
+    o.write (notesTag, sizeof notesTag);
+    o.writeInt ((int) list.size());
+    for (const auto& n : list)
+    {
+        o.writeDouble (n.sung.first * hop);
+        o.writeDouble ((n.sung.last + 1) * hop);
+        o.writeInt (n.sung.midi);
+        o.writeInt (n.corrected ? 1 : 0);
+        for (const auto& v : n.voice)
+        {
+            o.writeInt (v.note);
+            o.writeFloat (v.vibrato);
+            o.writeFloat (v.gain);
+            o.writeFloat (v.timbre);
+            o.writeInt (v.mute ? 1 : 0);
+        }
+    }
+    o.flush();
+    return b;
+}
+
+float within (float v, float lo, float hi, float otherwise) { return std::isfinite (v) ? juce::jlimit (lo, hi, v) : otherwise; }
+
+/** Vacía si los datos no son válidos o no encajan con el audio. */
+TrackMode::NoteList unpackNotes (const juce::MemoryBlock& b, const track::Contour& c)
+{
+    TrackMode::NoteList list;
+    if (b.getSize() < sizeof notesTag + 4 || std::memcmp (b.getData(), notesTag, sizeof notesTag) != 0)
+        return list;
+    juce::MemoryInputStream in (b, false);
+    in.setPosition ((juce::int64) sizeof notesTag);
+    const int count = in.readInt();
+    if (count <= 0 || (size_t) count > (b.getSize() - sizeof notesTag - 4) / noteBytes)
+        return list;
+    int previous = -1;
+    for (int i = 0; i < count; ++i)
+    {
+        TrackMode::EditNote n;
+        const double from = in.readDouble() / c.hop, to = in.readDouble() / c.hop;
+        if (! std::isfinite (from) || ! std::isfinite (to) || from < 0.0 || to > (double) c.pitch.size() + 1.0)
+            return {};
+        n.sung.first = juce::roundToInt (from);
+        n.sung.last = std::min (juce::roundToInt (to), (int) c.pitch.size()) - 1;
+        n.sung.midi = juce::jlimit (0, 127, in.readInt());
+        n.corrected = (in.readInt() & 1) != 0;
+        n.sung.centre = track::centreOf (c, n.sung.first, n.sung.last);
+        if (n.sung.first <= previous || n.sung.last < n.sung.first)
+            return {};
+        if (n.sung.centre <= 0.0f) n.sung.centre = (float) n.sung.midi;
+        previous = n.sung.last;
+        for (auto& v : n.voice)
+        {
+            v.note = juce::jlimit (-1, 127, in.readInt());
+            v.vibrato = within (in.readFloat(), 0.0f, 2.0f, 1.0f);
+            v.gain = within (in.readFloat(), TrackMode::minGain, TrackMode::maxGain, 0.0f);
+            v.timbre = within (in.readFloat(), -TrackMode::maxTimbre, TrackMode::maxTimbre, 0.0f);
+            v.mute = (in.readInt() & 1) != 0;
+        }
+        list.push_back (n);
+    }
+    return list;
+}
+
+/** Retoques que haya detrás del audio en lo guardado. */
+juce::MemoryBlock notesIn (const void* data, size_t size)
+{
+    BlobHeader h;
+    std::memcpy (&h, static_cast<const char*> (data) + sizeof blobTag, sizeof h);
+    const size_t offset = sizeof blobTag + sizeof h;
+    if (h.bytes <= 0 || (juce::uint64) h.bytes >= size - offset)
+        return {};
+    return { static_cast<const char*> (data) + offset + (size_t) h.bytes, size - offset - (size_t) h.bytes };
+}
 
 /** Cambio de frecuencia de muestreo con sinc y ventana de Hann, sin retraso. */
 std::vector<float> resampled (const std::vector<float>& x, double from, double to)
@@ -177,6 +258,139 @@ void TrackMode::save (juce::MemoryBlock& dest) const
     dest.append (blobTag, sizeof blobTag);
     dest.append (&savedStart, sizeof savedStart);
     dest.append (savedAudio->getData(), savedAudio->getSize());
+    if (tune == nullptr || list == nullptr)
+        dest.append (storedNotes.getData(), storedNotes.getSize()); // aún sin analizar: tal como llegaron
+    else if (*list != tune->automatic)
+    {
+        const auto packed = packNotes (*list, tune->contour.hop);
+        dest.append (packed.getData(), packed.getSize());
+    }
+}
+
+//==============================================================================
+std::shared_ptr<const TrackMode::Score> TrackMode::score() const
+{
+    const juce::ScopedLock sl (inputLock);
+    return tune;
+}
+
+std::shared_ptr<const TrackMode::NoteList> TrackMode::notes() const
+{
+    const juce::ScopedLock sl (inputLock);
+    return list;
+}
+
+bool TrackMode::edited() const
+{
+    const juce::ScopedLock sl (inputLock);
+    return tune != nullptr && list != nullptr && *list != tune->automatic;
+}
+
+bool TrackMode::canUndo() const { const juce::ScopedLock sl (inputLock); return ! past.empty(); }
+bool TrackMode::canRedo() const { const juce::ScopedLock sl (inputLock); return ! future.empty(); }
+
+void TrackMode::setNotes (std::shared_ptr<const NoteList> l)
+{
+    list = std::move (l);
+    ++notesAsked;
+}
+
+bool TrackMode::edit (NoteList next)
+{
+    {
+        const juce::ScopedLock sl (inputLock);
+        if (tune == nullptr || list == nullptr || clearRequested || next == *list)
+            return false;
+        past.push_back (list);
+        if (past.size() > maxHistory) past.erase (past.begin());
+        future.clear();
+        setNotes (std::make_shared<const NoteList> (std::move (next)));
+    }
+    changed = true;
+    notify();
+    return true;
+}
+
+void TrackMode::travel (std::vector<std::shared_ptr<const NoteList>>& from, std::vector<std::shared_ptr<const NoteList>>& to)
+{
+    {
+        const juce::ScopedLock sl (inputLock);
+        if (from.empty() || list == nullptr)
+            return;
+        to.push_back (list);
+        setNotes (from.back());
+        from.pop_back();
+    }
+    changed = true;
+    notify();
+}
+
+void TrackMode::undo() { travel (past, future); }
+void TrackMode::redo() { travel (future, past); }
+
+void TrackMode::useStoredNotes()
+{
+    auto l = unpackNotes (storedNotes, tune->contour);
+    storedNotes.reset();
+    past.clear();
+    future.clear();
+    setNotes (std::make_shared<const NoteList> (l.empty() ? tune->automatic : std::move (l)));
+}
+
+int TrackMode::proposal (const Settings& s, int voice, int sung)
+{
+    const auto& u = s.voices[(size_t) voice];
+    if (u.mode == VoiceMode::Fixed)    return sung + u.semitones;
+    if (u.mode == VoiceMode::Diatonic) return harmony::diatonic (sung, u.degrees, s.minor ? harmony::Scale::naturalMinor (s.key) : harmony::Scale::major (s.key));
+    return -1;
+}
+
+int TrackMode::noteFor (const Settings& s, int voice, const EditNote& n)
+{
+    const int automatic = proposal (s, voice, n.sung.midi), fixed = n.voice[(size_t) voice].note;
+    return automatic >= 0 && fixed >= 0 ? fixed : automatic;
+}
+
+bool TrackMode::cut (NoteList& l, const Score& s, int index, int frame)
+{
+    if (! juce::isPositiveAndBelow (index, (int) l.size()))
+        return false;
+    // Ninguna mitad más corta de 30 ms.
+    const auto whole = l[(size_t) index];
+    const int least = std::max (1, juce::roundToInt (0.03 / s.contour.hop));
+    if (frame - whole.sung.first < least || whole.sung.last + 1 - frame < least)
+        return false;
+    auto a = whole, b = whole;
+    a.sung.last = frame - 1;
+    b.sung.first = frame;
+    for (auto* n : { &a, &b })
+    {
+        const float centre = track::centreOf (s.contour, n->sung.first, n->sung.last);
+        if (centre <= 0.0f)
+            continue;
+        n->sung.centre = centre;
+        if (! whole.corrected) n->sung.midi = juce::roundToInt (centre - s.tuning);
+    }
+    l[(size_t) index] = a;
+    l.insert (l.begin() + index + 1, b);
+    return true;
+}
+
+bool TrackMode::join (NoteList& l, const Score& s, int first, int last)
+{
+    if (first < 0 || last <= first || last >= (int) l.size())
+        return false;
+    // Manda la más larga.
+    int best = first;
+    for (int i = first; i <= last; ++i)
+        if (l[(size_t) i].sung.last - l[(size_t) i].sung.first > l[(size_t) best].sung.last - l[(size_t) best].sung.first) best = i;
+    auto n = l[(size_t) best];
+    n.sung.first = l[(size_t) first].sung.first;
+    n.sung.last = l[(size_t) last].sung.last;
+    if (const float centre = track::centreOf (s.contour, n.sung.first, n.sung.last); centre > 0.0f) n.sung.centre = centre;
+    l.erase (l.begin() + first, l.begin() + last + 1);
+    l.insert (l.begin() + first, n);
+    return true;
 }
 
 void TrackMode::restore (const void* data, size_t size)
@@ -191,7 +405,16 @@ void TrackMode::restore (const void* data, size_t size)
         if (bytes >= savedAudio->getSize() && std::memcmp (audio, savedAudio->getData(), savedAudio->getSize()) == 0)
         {
             std::memcpy (&startWanted, static_cast<const char*> (data) + sizeof blobTag, sizeof startWanted);
+            storedNotes = notesIn (data, size);
+            if (tune != nullptr) // si no, los recoge el análisis en marcha
+            {
+                auto l = unpackNotes (storedNotes, tune->contour);
+                if (l.empty()) l = tune->automatic;
+                if (list == nullptr || l != *list) useStoredNotes();
+                storedNotes.reset();
+            }
             ++pending;
+            notify();
             return;
         }
     }
@@ -240,7 +463,7 @@ void TrackMode::run()
         const auto s = read();
         const auto* now = current.load();
         const bool stale = s.enabled && hasSource.load()
-                        && (now == nullptr || ! (now->settings == s) || renderedRate != rate.load() || renderedStart != start);
+                        && (now == nullptr || ! (now->settings == s) || notesDone.load() != notesAsked.load() || renderedRate != rate.load() || renderedStart != start);
         if (stale) stage = (int) Status::Rendering;
         // Mientras se mueve un control se espera a que pare; lo recién capturado se calcula ya.
         if (stale && (worked || seen == s))
@@ -285,13 +508,16 @@ bool TrackMode::takeInput()
     if (remove)
     {
         source = {};
-        notes.clear();
         hasSource = false;
         publish (nullptr);
         stage = (int) Status::Empty;
         const juce::ScopedLock sl (inputLock);
         savedAudio.reset();
         view.reset();
+        tune.reset();
+        list.reset();
+        past.clear();
+        future.clear();
         clearRequested = false;
         changed = true;
     }
@@ -322,6 +548,12 @@ bool TrackMode::takeInput()
             if (ok)
                 savedAudio = std::make_shared<juce::MemoryBlock> (static_cast<const char*> (blob->getData()) + sizeof blobTag + sizeof (double),
                                                                   sizeof h - sizeof (double) + (size_t) h.bytes);
+            if (ok)
+            {
+                tune.reset(); // desde aquí, guardar devuelve los retoques tal como llegaron
+                list.reset();
+                storedNotes = notesIn (blob->getData(), blob->getSize());
+            }
             blobToLoad.reset();
         }
         if (ok) useSource (std::move (s), h.start, false);
@@ -421,20 +653,25 @@ void TrackMode::useSource (Source&& s, double at, bool isNew)
         block->append (audio.getData(), audio.getSize());
         const juce::ScopedLock sl (inputLock);
         savedAudio = block;
+        storedNotes.reset();
         changed = true;
     }
     {
         const juce::ScopedLock sl (inputLock);
         savedStart = at;
         view = o;
+        tune.reset();
+        list.reset();
+        past.clear();
+        future.clear();
     }
     publish (nullptr);
     analyseSource();
     if (! cancel.load())
     {
         auto done = std::make_shared<Overview> (*o);
-        done->notes = (int) notes.size();
         const juce::ScopedLock sl (inputLock);
+        done->notes = tune != nullptr ? (int) tune->automatic.size() : 0;
         view = done;
     }
 }
@@ -443,34 +680,82 @@ void TrackMode::analyseSource()
 {
     stage = (int) Status::Analysing;
     differs = false;
-    contour = track::analyse (source.x, source.rate, Register::Grave, 0.00316f, &cancel);
-    if (const auto reg = track::registerFor (contour); reg != Register::Grave)
-        contour = track::analyse (source.x, source.rate, reg, 0.00316f, &cancel);
-    notes = track::segment (contour);
+    auto s = std::make_shared<Score>();
+    s->contour = track::analyse (source.x, source.rate, Register::Grave, 0.00316f, &cancel);
+    if (const auto reg = track::registerFor (s->contour); reg != Register::Grave)
+        s->contour = track::analyse (source.x, source.rate, reg, 0.00316f, &cancel);
+    s->tuning = track::tuning (s->contour);
+    for (const auto& n : track::segment (s->contour)) s->automatic.push_back ({ n, false, {} });
+    {
+        const juce::ScopedLock sl (inputLock);
+        tune = s;
+        useStoredNotes();
+    }
     hasSource = true;
+}
+
+/** Curvas de una voz con los ajustes generales y los retoques de cada nota. */
+track::VoicePlan TrackMode::planFor (const Settings& s, const NoteList& l, int voice) const
+{
+    const auto& contour = tune->contour;
+    const int frames = (int) contour.pitch.size();
+    std::vector<track::Note> sung;
+    std::vector<track::Goal> goals;
+    bool gains = false, timbres = false;
+    for (const auto& n : l)
+    {
+        const auto& e = n.voice[(size_t) voice];
+        const int note = noteFor (s, voice, n);
+        sung.push_back (n.sung);
+        goals.push_back ({ (float) note, (1.0f - s.hardness) * e.vibrato, n.corrected ? 1.0f : 0.5f + 0.5f * s.hardness,
+                           n.corrected || note != proposal (s, voice, n.sung.midi) });
+        gains = gains || e.gain != 0.0f || e.mute;
+        timbres = timbres || e.timbre != 0.0f;
+    }
+    track::VoicePlan p;
+    p.shift = track::shiftCurve (contour, sung, goals);
+    const auto border = track::borders (sung, frames);
+    const int ramp = std::max (1, juce::roundToInt (0.01 / contour.hop));
+    auto fill = [&] (std::vector<float>& out, auto&& value) {
+        out.assign ((size_t) frames, 1.0f);
+        for (size_t k = 0; k < l.size(); ++k)
+            std::fill (out.begin() + border[k], out.begin() + border[k + 1], value (l[k].voice[(size_t) voice]));
+        track::detail::boxSmooth (out, ramp);
+    };
+    if (gains)   fill (p.gain, [] (const VoiceEdit& e) { return e.mute ? 0.0f : std::pow (10.0f, e.gain / 20.0f); });
+    if (timbres) fill (p.timbre, [] (const VoiceEdit& e) { return std::pow (2.0f, e.timbre / 12.0f); });
+    return p;
 }
 
 void TrackMode::renderVoices (const Settings& s)
 {
     stage = (int) Status::Rendering;
+    std::shared_ptr<const NoteList> now;
+    std::shared_ptr<const Score> sc;
+    int asked;
+    {
+        const juce::ScopedLock sl (inputLock);
+        now = list;
+        sc = tune;
+        asked = notesAsked.load();
+    }
+    if (now == nullptr || sc == nullptr)
+        return;
+    const auto& contour = sc->contour;
     const double to = rate.load();
+    const bool sameRate = std::abs (source.rate - to) < 0.5;
     const auto* old = current.load();
     const bool sameSource = old != nullptr && renderedRate == to;
-    const auto scale = s.minor ? harmony::Scale::naturalMinor (s.key) : harmony::Scale::major (s.key);
     auto next = std::make_unique<Rendered>();
     next->settings = s;
     next->start = std::llround (start * to);
     next->reference = sameSource ? old->reference : std::make_shared<const std::vector<float>> (resampled (source.x, source.rate, to));
 
-    auto target = [&] (size_t v, int midi) {
-        const auto& u = s.voices[v];
-        return u.mode == VoiceMode::Fixed ? midi + u.semitones : harmony::diatonic (midi, u.degrees, scale);
-    };
     auto sings = [&] (size_t v) { return s.voices[v].mode == VoiceMode::Fixed || s.voices[v].mode == VoiceMode::Diatonic; };
-    for (const auto& n : notes)
+    for (const auto& n : *now)
     {
-        Span span { next->start + std::llround (n.first * contour.hop * to), next->start + std::llround ((n.last + 1) * contour.hop * to), n.midi, {} };
-        for (size_t v = 0; v < (size_t) numVoices; ++v) span.note[v] = sings (v) ? target (v, n.midi) : -1;
+        Span span { next->start + std::llround (n.sung.first * contour.hop * to), next->start + std::llround ((n.sung.last + 1) * contour.hop * to), n.sung.midi, {} };
+        for (size_t v = 0; v < (size_t) numVoices; ++v) span.note[v] = sings (v) && ! n.voice[v].mute ? noteFor (s, (int) v, n) : -1;
         next->spans.push_back (span);
     }
 
@@ -480,47 +765,84 @@ void TrackMode::renderVoices (const Settings& s)
     {
         if (! sings (v))
             continue;
-        if (sameSource)
+        // El método depende de la propuesta, no de los retoques: mover una nota no cambia el sonido de las demás.
+        double mean = 0.0, length = 1e-9;
+        for (const auto& n : sc->automatic)
         {
-            const auto& a = s.voices[v];
-            const auto& b = old->settings.voices[v];
-            const bool sameKey = a.mode == VoiceMode::Fixed || (s.key == old->settings.key && s.minor == old->settings.minor);
-            if (sameKey && a.mode == b.mode && a.semitones == b.semitones && a.degrees == b.degrees && s.hardness == old->settings.hardness
-                && s.variation == old->settings.variation && old->voice[v] != nullptr)
+            const double frames = n.sung.last - n.sung.first + 1;
+            mean += (proposal (s, (int) v, n.sung.midi) - n.sung.midi) * frames;
+            length += frames;
+        }
+        auto made = std::make_shared<Made>();
+        made->plan = planFor (s, *now, (int) v);
+        made->method = mean / length <= -9.5 ? track::Method::Psola : track::Method::Hq; // D-080
+        made->human = s.variation;
+
+        // Solo se rehacen las frases que cambian, salvo que sean casi todas.
+        const int frames = (int) contour.pitch.size();
+        std::vector<std::pair<int, int>> parts { { 0, frames } };
+        const Made* was = sameSource ? old->made[v].get() : nullptr;
+        bool whole = was == nullptr || old->voice[v] == nullptr || was->method != made->method || was->human != made->human;
+        if (! whole)
+        {
+            parts = track::changedPhrases (contour, was->plan, made->plan);
+            int total = 0;
+            for (const auto& p : parts) total += p.second - p.first;
+            whole = total > frames * 6 / 10;
+            if (total == 0)
             {
                 next->voice[v] = old->voice[v];
+                next->made[v] = old->made[v];
                 continue;
             }
         }
         ++left;
-        workers.push_back (std::make_unique<Worker> ([&, v] {
-            const auto curve = track::shiftCurve (contour, notes, [&] (const track::Note& n) { return (float) target (v, n.midi); },
-                                                  1.0f - s.hardness, 0.5f + 0.5f * s.hardness);
-            double mean = 0.0, length = 1e-9;
-            for (const auto& n : notes)
-            {
-                mean += (target (v, n.midi) - n.midi) * (double) (n.last - n.first + 1);
-                length += n.last - n.first + 1;
-            }
+        workers.push_back (std::make_unique<Worker> ([&, v, made, was, whole, parts] {
             static constexpr float timbres[numVoices] = { 1.04f, 0.96f, 0.95f, 1.03f };
             track::RenderOptions o;
-            o.method = mean / length <= -9.5 ? track::Method::Psola : track::Method::Hq; // D-080
+            o.method = made->method;
             o.human = s.variation;
             o.timbre = 1.0f + s.variation * (timbres[v] - 1.0f);
             o.seed = 7u + (unsigned) v;
             o.cancel = &cancel;
-            auto y = track::render (source.x, source.rate, contour, curve, o);
+            const size_t size = source.x.size();
+            std::vector<float> y;
+            if (whole)
+                y = track::renderRange (source.x, source.rate, contour, made->plan, o, made->tone, 0, size);
+            else
+            {
+                y = sameRate ? *old->voice[v] : was->raw;
+                made->tone = was->tone;
+                for (const auto& p : parts)
+                {
+                    auto sample = [&] (int f) { return f >= (int) contour.pitch.size() ? size : std::min (size, (size_t) std::llround (f * contour.hop * source.rate)); };
+                    const size_t from = sample (p.first), until = sample (p.second);
+                    if (until <= from || cancel.load())
+                        continue;
+                    const auto piece = track::renderRange (source.x, source.rate, contour, made->plan, o, made->tone, from, until);
+                    std::copy (piece.begin(), piece.end(), y.begin() + (long) from);
+                }
+            }
             if (! cancel.load())
-                next->voice[v] = std::make_shared<const std::vector<float>> (resampled (y, source.rate, to));
+            {
+                if (sameRate)
+                    next->voice[v] = std::make_shared<const std::vector<float>> (std::move (y));
+                else
+                {
+                    next->voice[v] = std::make_shared<const std::vector<float>> (resampled (y, source.rate, to));
+                    made->raw = std::move (y);
+                }
+                next->made[v] = made;
+            }
             --left;
         }));
     }
     // Si algo cambia a mitad, el cálculo ya no sirve: se abandona y se vuelve a empezar.
     while (left.load() > 0)
     {
-        if (threadShouldExit() || pending.load() > 0 || ! (read() == s) || rate.load() != to)
+        if (threadShouldExit() || pending.load() > 0 || notesAsked.load() != asked || ! (read() == s) || rate.load() != to)
             cancel = true;
-        sleep (10);
+        sleep (left.load() > 0 ? 5 : 0);
     }
     workers.clear();
     if (cancel.load())
@@ -528,6 +850,7 @@ void TrackMode::renderVoices (const Settings& s)
     renderedRate = to;
     renderedStart = start;
     publish (std::move (next));
+    notesDone = asked;
     stage = (int) Status::Ready;
 }
 
@@ -553,7 +876,7 @@ const TrackMode::Rendered* TrackMode::acquire() noexcept
 
 bool TrackMode::upToDate() const
 {
-    if (pending.load() > 0)
+    if (pending.load() > 0 || (hasSource.load() && notesDone.load() != notesAsked.load()))
         return false;
     {
         const juce::SpinLock::ScopedTryLockType sl (captureLock);
