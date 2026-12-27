@@ -77,4 +77,17 @@ Todas cantan las notas que decide el motor LIVE, con las consonantes al 25 %. «
 - **HQ de 30 y 45 ms, descartado:** el error mediano sube a 4–15 cents y, con 30 ms, hasta el 32 % de las tramas se desvía más de 50.
 - **PSOLA de 25 ms, elegido como intermedia:** en Vocadito, los errores > 50 c bajan del 4,4–5,3 % al 2,6–4,6 % y las entradas pierden 1,0 dB en vez de 2,7. En Dagstuhl la mejora es menor. El timbre queda igual.
 - 35 ms apenas mejora a 25 ms.
-- Las medidas no deciden: D-075 también medía mejor y no se oía. Decide la escucha (`poc_audio/ESCUCHAR_E5B.html`, fuera de git), a ciegas, con volumen y retardo igualados. **Pendiente.**
+- Las medidas no deciden: D-075 también medía mejor y no se oía. Decide la escucha (`poc_audio/ESCUCHAR_E5B.html`, fuera de git), a ciegas, con volumen y retardo igualados.
+
+## Escucha del usuario (27-12-2026, a ciegas)
+| Versión | Con cuatro armonías (6 voces) | Una armonía, 3.ª arriba (6 voces) |
+|---|---|---|
+| Original | 6 Bien | — |
+| LIVE | 6 Regular | 6 Regular |
+| Intermedia, 25 ms | 6 Regular | 5 Regular, 1 Mal |
+| HQ, 80 ms | 5 Regular, 1 Mal | 6 Regular |
+
+- **Más latencia no mejora el resultado percibido.** Ni la intermedia ni el HQ superan a LIVE en ninguna fila.
+- Las grabaciones no son la causa: los originales son «Bien» en las 6.
+- La causa debe de estar en algo común a las tres. Sin comprobar: consonantes al 25 %, copia exacta del vibrato y del tiempo de la lead, sonido seco o el transporte de la misma voz en sí.
+- La escala de tres valores es gruesa: no dice si hay preferencias pequeñas entre versiones.
