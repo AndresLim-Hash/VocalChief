@@ -5,7 +5,8 @@
 - Un retoque solo recalcula su frase. Sin retoques, el sonido es idéntico bit a bit al de la 0.6.1.
 - Los retoques se guardan en el proyecto. Las versiones 0.6.x los ignoran y los pierden si vuelven a guardarlo.
 - «Capturar de nuevo» pide confirmación si hay retoques.
-- VcHostTests: 128 comprobaciones, repartibles en procesos con `--part 0|1|2`. Sin probar aún en Ableton.
+- VcHostTests: 128 comprobaciones, repartibles en procesos con `--part 0|1|2`.
+- Instalada y probada en Ableton Live 12.4.5 el 27-12-2026 con un proyecto propio, sin fallos del plugin.
 
 ## [0.6.1] 27-12-2026: Pista probada en Ableton
 - La 0.6.0 se probó en Ableton Live 12.4.5: captura, bucles, exportar, cerrar y reabrir, deshacer y arrastrar un clip (`docs/poc/POC10_MODO_PISTA.md`).
