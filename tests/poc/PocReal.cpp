@@ -7,6 +7,7 @@
 #include "../../src/core/engine/LiveEngine.h"
 #include "../../src/core/voice/PsolaShifter.h"
 #include "../../src/core/voice/HqShifter.h"
+#include "../../src/core/track/NoteSegmenter.h"
 #include "Wav.h"
 #include "WavRead.h"
 
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <array>
 #include <chrono>
 #include <thread>
@@ -1390,6 +1392,259 @@ void runHumanListen (std::vector<Track>& tracks, const std::string& label, const
 }
 
 //==============================================================================
+// PoC-10, modo Pista: la voz grabada pasa a cantar la armonía, nota a nota, conociendo la pista entera.
+enum class TrackVoice { Psola, Hq };
+
+/** Voz retocada, alineada con la entrada. Consonantes y aire son los del original, sin transponer; las pausas se callan. */
+std::vector<float> renderTrackVoice (const Track& tr, const vc::track::Contour& c, const std::vector<float>& curve, TrackVoice how, double leadScale = 1.0)
+{
+    const int step = 64, hop = (int) std::lround (c.hop * tr.sr), last = (int) curve.size() - 1;
+    auto at = [&] (const std::vector<float>& a, double sample) { return a[(size_t) std::clamp ((int) std::lround (sample / hop), 0, last)]; };
+    const size_t len = tr.x.size();
+    std::vector<float> x (tr.x), y;
+    int delay = 0;
+    if (how == TrackVoice::Psola)
+    {
+        vc::PsolaShifter s;
+        s.prepare (tr.sr, tr.reg, vc::PsolaShifter::MarkChoice::Nearest, vc::PitchMethod::Voted, (int) std::ceil (0.01 * tr.sr));
+        s.setGate (0.00316f);
+        s.setClarity (true);
+        delay = s.latencySamples();
+        x.resize (len + (size_t) (delay + step), 0.0f);
+        y.assign (x.size(), 0.0f);
+        for (size_t p = 0; p + (size_t) step <= x.size(); p += (size_t) step)
+        {
+            s.setVoice (0, true, at (curve, (double) p + step / 2 - delay), 1.0f);
+            float* o[4] = { y.data() + p, nullptr, nullptr, nullptr };
+            s.process (x.data() + p, o, step);
+        }
+    }
+    else
+    {
+        HQ s;
+        s.prepare (tr.sr, HQ::Quality::Short);
+        delay = s.latencySamples();
+        const double lead = leadScale * s.controlLead();
+        x.resize (len + (size_t) (delay + step), 0.0f);
+        y.assign (x.size(), 0.0f);
+        for (size_t p = 0; p + (size_t) step <= x.size(); p += (size_t) step)
+        {
+            const double when = (double) p + step / 2 - lead;
+            const float m = at (c.pitch, when);
+            s.setVoice (0, true, at (curve, when));
+            s.setF0Hint (m > 0.0f ? 440.0f * std::pow (2.0f, (m - 69.0f) / 12.0f) : 0.0f);
+            float* o[4] = { y.data() + p, nullptr, nullptr, nullptr };
+            s.process (x.data() + p, o, step);
+        }
+    }
+    // Máscaras por trama: sonoro (huecos de menos de 15 ms incluidos) y presente (por encima del ruido de la pista).
+    const size_t n = curve.size();
+    std::vector<float> voiced (n, 0.0f), present (n, 0.0f), sorted (c.rms);
+    std::nth_element (sorted.begin(), sorted.begin() + (long) (n / 10), sorted.end());
+    const float floor = std::clamp (3.0f * sorted[n / 10], 0.001f, 0.01f);
+    const int gap = (int) std::lround (0.015 / c.hop);
+    for (int i = 0, seen = -1000; i < (int) n; ++i)
+    {
+        if (c.pitch[(size_t) i] > 0.0f)
+        {
+            for (int j = i - seen <= gap ? seen + 1 : i; j <= i; ++j) voiced[(size_t) j] = 1.0f;
+            seen = i;
+        }
+        present[(size_t) i] = c.rms[(size_t) i] > floor || c.pitch[(size_t) i] > 0.0f ? 1.0f : 0.0f;
+    }
+    auto smooth = [&] (std::vector<float>& a, double seconds) {
+        const int r = std::max (1, (int) std::lround (0.5 * seconds / c.hop));
+        std::vector<float> b (a);
+        for (int i = 0; i < (int) n; ++i)
+        {
+            float s = 0.0f;
+            for (int j = -r; j <= r; ++j) s += b[(size_t) std::clamp (i + j, 0, (int) n - 1)];
+            a[(size_t) i] = s / (float) (2 * r + 1);
+        }
+    };
+    smooth (voiced, 0.01);
+    smooth (present, 0.04);
+    std::vector<float> out (len);
+    for (size_t i = 0; i < len; ++i)
+    {
+        const double f = (double) i / hop;
+        const size_t k = std::min ((size_t) f, n - 1), k1 = std::min (k + 1, n - 1);
+        const float u = (float) (f - (double) k), w = voiced[k] + u * (voiced[k1] - voiced[k]), g = present[k] + u * (present[k1] - present[k]);
+        out[i] = std::min (1.0f, g) * (std::sqrt (w) * y[i + (size_t) delay] + std::sqrt (1.0f - std::min (1.0f, w)) * tr.x[i]);
+    }
+    return out;
+}
+
+/** Notas detectadas frente a las anotadas, intervalo de la armonía (misma medida que `melismas`) y afinación del resultado. */
+void runTrackLab (const std::vector<Track>& tracks)
+{
+    const float costs[] = { 12.0f, 18.0f, 24.0f, 32.0f };
+    struct Res { int ref = 0, est = 0, hit = 0, runs = 0, hits[2] {}; double bad[2] {}, tot[2] {}, tuned[2] {}, other[2] {}; };
+    struct Pitch { std::vector<double> err; };
+    std::vector<Res> res (std::size (costs));
+    const char* names[] = { "PSOLA con la pista entera", "HQ, control al llegar la muestra", "HQ, control en el centro", "HQ, control con toda la latencia" };
+    std::vector<Pitch> pitch (4);
+    std::mutex lock;
+    std::atomic<size_t> next { 0 };
+    std::vector<std::thread> pool;
+    for (int th = 0; th < 6; ++th)
+        pool.emplace_back ([&] {
+            for (size_t ti; (ti = next++) < tracks.size();)
+            {
+                const auto& tr = tracks[ti];
+                if (tr.notes.empty()) continue;
+                const auto key = bestKey (tr);
+                auto midiOf = [] (double hz) { return 69.0 + 12.0 * std::log2 (hz / 440.0); };
+                auto third = [&] (const vc::track::Note& a) { return (float) vc::harmony::diatonic (a.midi, 2, key); };
+                const auto c = vc::track::analyse (tr.x, tr.sr, tr.reg);
+                const float tune = vc::track::tuning (c);
+                for (size_t k = 0; k < std::size (costs); ++k)
+                {
+                    const auto notes = vc::track::segment (c, costs[k]);
+                    const auto curve = vc::track::shiftCurve (c, notes, third, 1.0f, 0.0f);
+                    Res r;
+                    r.ref = (int) tr.notes.size();
+                    r.est = (int) notes.size();
+                    std::vector<bool> used (notes.size(), false);
+                    for (const auto& a : tr.notes)
+                        for (size_t j = 0; j < notes.size(); ++j)
+                            if (! used[j] && std::abs (notes[j].first * c.hop - a.on) <= 0.05 && std::abs (notes[j].centre - midiOf (a.hz)) <= 0.5)
+                            {
+                                used[j] = true;
+                                ++r.hit;
+                                break;
+                            }
+                    for (size_t n = 0; n < tr.notes.size(); ++n)
+                    {
+                        const auto& a = tr.notes[n];
+                        const bool tied = (n > 0 && a.on - tr.notes[n - 1].on - tr.notes[n - 1].dur < 0.03)
+                                       || (n + 1 < tr.notes.size() && tr.notes[n + 1].on - a.on - a.dur < 0.03);
+                        const int g = a.dur < 0.25 && tied ? 0 : 1, m = (int) std::lround (midiOf (a.hz));
+                        const double want = vc::harmony::diatonic (m, 2, key) - m;
+                        const int mt = (int) std::lround (midiOf (a.hz) - tune); // nota anotada, respecto a la afinación del cantante
+                        const double wantT = vc::harmony::diatonic (mt, 2, key) - mt;
+                        double lastHit = -1.0;
+                        for (size_t i = std::max<size_t> (8, (size_t) std::ceil (a.on / c.hop)); i < curve.size() && (double) i * c.hop <= a.on + a.dur; ++i)
+                        {
+                            const double now = (double) i * c.hop, f1 = tr.gt (now), f0 = tr.gt (now - 8 * c.hop);
+                            if (f1 <= 0.0 || f0 <= 0.0) continue;
+                            r.tot[g] += 1.0;
+                            r.bad[g] += std::abs (curve[i] - want) > 0.5;
+                            r.tuned[g] += std::abs (curve[i] - wantT) > 0.5;
+                            bool same = false; // ¿la nota detectada en este instante es la anotada?
+                            for (const auto& q : notes)
+                                if (q.first <= (int) i && (int) i <= q.last) { same = q.midi == mt; break; }
+                            r.other[g] += ! same;
+                            const double lead = 12.0 * std::log2 (f1 / f0), mov = lead + curve[i] - curve[i - 8];
+                            if (std::abs (mov) > 0.7 && std::abs (lead) < 0.35 && now - lastHit > 0.05) { ++r.hits[g]; lastHit = now; }
+                        }
+                    }
+                    const std::lock_guard<std::mutex> hold (lock);
+                    auto& s = res[k];
+                    s.ref += r.ref; s.est += r.est; s.hit += r.hit;
+                    for (int g = 0; g < 2; ++g) { s.bad[g] += r.bad[g]; s.tuned[g] += r.tuned[g]; s.other[g] += r.other[g]; s.tot[g] += r.tot[g]; s.hits[g] += r.hits[g]; }
+                }
+                if (ti % 4 != 0) continue;
+                // Afinación real del resultado: se vuelve a analizar el audio generado (10 s) y se compara con lo pedido.
+                Track part = tr;
+                part.x.resize (std::min (part.x.size(), (size_t) (10.0 * tr.sr)));
+                const auto pc = vc::track::analyse (part.x, tr.sr, tr.reg);
+                const auto curve = vc::track::shiftCurve (pc, vc::track::segment (pc), third);
+                for (int v = 0; v < 4; ++v)
+                {
+                    const auto y = renderTrackVoice (part, pc, curve, v == 0 ? TrackVoice::Psola : TrackVoice::Hq, v == 1 ? 0.0 : v == 3 ? 2.0 : 1.0);
+                    const auto oc = vc::track::analyse (y, tr.sr, tr.reg);
+                    std::vector<double> e;
+                    for (size_t i = 4; i + 4 < curve.size(); ++i)
+                        if (pc.pitch[i] > 0.0f && oc.pitch[i] > 0.0f) e.push_back (100.0 * std::abs (oc.pitch[i] - pc.pitch[i] - curve[i]));
+                    const std::lock_guard<std::mutex> hold (lock);
+                    pitch[(size_t) v].err.insert (pitch[(size_t) v].err.end(), e.begin(), e.end());
+                }
+            }
+        });
+    for (auto& t : pool) t.join();
+    std::printf ("| Coste de cambiar | Notas anotadas / detectadas | F1 (inicio 50 ms, altura 50 c) | Melisma: intervalo mal | Notas largas: mal | Golpes/s melisma | Golpes/s largas | Mal con la afinación del cantante (melisma / largas) | Otra nota (melisma / largas) |\n|---|---|---|---|---|---|---|---|---|\n");
+    for (size_t k = 0; k < res.size(); ++k)
+    {
+        const auto& r = res[k];
+        std::printf ("| %.0f | %d / %d | %.1f %% | %.1f %% | %.1f %% | %.2f | %.2f | %.1f / %.1f %% | %.1f / %.1f %% |\n", costs[k], r.ref, r.est, 200.0 * r.hit / std::max (1, r.ref + r.est),
+                     100 * r.bad[0] / r.tot[0], 100 * r.bad[1] / r.tot[1], r.hits[0] / (r.tot[0] * 0.0025), r.hits[1] / (r.tot[1] * 0.0025),
+                     100 * r.tuned[0] / r.tot[0], 100 * r.tuned[1] / r.tot[1], 100 * r.other[0] / r.tot[0], 100 * r.other[1] / r.tot[1]);
+    }
+    std::printf ("\n| Motor | Error de afinación: mediana | p90 | A más de 50 c |\n|---|---|---|---|\n");
+    for (size_t v = 0; v < 4; ++v)
+    {
+        const auto& e = pitch[v].err;
+        std::printf ("| %s | %.1f c | %.1f c | %.1f %% |\n", names[v], percentile (e, 0.5), percentile (e, 0.9),
+                     100.0 * (double) std::count_if (e.begin(), e.end(), [] (double x) { return x > 50.0; }) / std::max<double> (1.0, (double) e.size()));
+    }
+}
+
+/** PoC-10, escucha: las seis voces de la E5E con una 3.ª arriba. LIVE 0.5.2 frente al modo Pista con PSOLA y con HQ. */
+void runTrackListen (std::vector<Track>& tracks, const std::string& label, const std::string& audioDir)
+{
+    const char* pick[6][2] = { { "grave1", "vocadito_26" }, { "grave2", "vocadito_21" }, { "media1", "vocadito_5" }, { "media2", "vocadito_30" }, { "aguda1", "vocadito_6" }, { "aguda2", "vocadito_39" } };
+    const double from[6] = { 1.6, 13.1, 0.5, 5.0, 1.9, 12.1 };
+    const char* names[3] = { "live", "pistapsola", "pistahq" };
+    auto energy = [] (const std::vector<float>& y) { double e = 1e-9; for (float s : y) e += (double) s * s; return e; };
+    std::vector<std::thread> pool;
+    for (int p = 0; p < 6; ++p)
+        pool.emplace_back ([&, p] {
+            const auto it = std::find_if (tracks.begin(), tracks.end(), [&] (auto& t) { return t.name == pick[p][1]; });
+            if (it == tracks.end()) { std::printf ("falta %s\n", pick[p][1]); return; }
+            const Track& tr = *it;
+            const size_t a = (size_t) (from[p] * tr.sr), len = std::min (tr.x.size() - a, (size_t) (8.0 * tr.sr));
+            const auto key = bestKey (tr);
+            const auto c = vc::track::analyse (tr.x, tr.sr, tr.reg);
+            const auto notes = vc::track::segment (c);
+            const auto curve = vc::track::shiftCurve (c, notes, [&] (const vc::track::Note& n) { return (float) vc::harmony::diatonic (n.midi, 2, key); });
+            std::vector<float> y[3];
+            {
+                vc::LiveEngine e;
+                e.prepare (tr.sr, tr.reg, vc::LiveEngine::naturalLookahead (tr.sr));
+                e.setGate (0.00316f);
+                e.setScale (key);
+                e.setFollowRuns (true);
+                e.setClarity (true);
+                e.setUnvoicedGain (0.7f);
+                e.setVoice (0, { vc::VoiceMode::Diatonic, 0, 2 });
+                std::vector<float> x (tr.x), o1 (tr.x.size() + 4096, 0.0f), o2 (o1), o3 (o1), o4 (o1);
+                x.resize (o1.size(), 0.0f);
+                float* o[4] = { o1.data(), o2.data(), o3.data(), o4.data() };
+                e.process (x.data(), o, (int) x.size());
+                y[0].assign (o1.begin() + e.latencySamples(), o1.begin() + e.latencySamples() + (long) tr.x.size());
+            }
+            y[1] = renderTrackVoice (tr, c, curve, TrackVoice::Psola);
+            y[2] = renderTrackVoice (tr, c, curve, TrackVoice::Hq);
+            const std::vector<float> dry (tr.x.begin() + (long) a, tr.x.begin() + (long) (a + len));
+            const std::string base = audioDir + "/P10_" + label + "_" + pick[p][0];
+            float peak = 1e-6f;
+            for (auto& s : y)
+            {
+                s = std::vector<float> (s.begin() + (long) a, s.begin() + (long) (a + len));
+                const float g = (float) std::sqrt (energy (dry) / energy (s));
+                for (size_t i = 0; i < len; ++i) { s[i] *= g; peak = std::max (peak, std::abs (s[i])); peak = std::max (peak, std::abs (dry[i]) + 0.7f * std::abs (s[i])); }
+            }
+            const float g = std::min (1.0f, 0.95f / peak);
+            for (int v = 0; v < 3; ++v)
+            {
+                std::vector<float> solo (len), mix (2 * len);
+                for (size_t i = 0; i < len; ++i)
+                {
+                    solo[i] = g * y[v][i];
+                    mix[2 * i] = g * (dry[i] * 0.85f + 0.35f * y[v][i]);      // lead al centro, armonía algo a la derecha
+                    mix[2 * i + 1] = g * (dry[i] * 0.85f + 0.65f * y[v][i]);
+                }
+                poc::writeWav (base + "_sola_" + names[v] + ".wav", solo, 1, (int) tr.sr);
+                poc::writeWav (base + "_conlead_" + names[v] + ".wav", mix, 2, (int) tr.sr);
+            }
+            poc::writeWav (base + "_original.wav", dry, 1, (int) tr.sr);
+            std::printf ("%s: %s, %d notas en la pista\n", base.c_str(), tr.name.c_str(), (int) notes.size());
+        });
+    for (auto& t : pool) t.join();
+}
+
+//==============================================================================
 /** Etapa 5, escucha a ciegas: original, versión PoC-3 y versión nueva de cada intervalo (8 s, mismo nivel), y la armonía
     completa del motor LIVE en la tonalidad que mejor encaja con las notas anotadas. */
 void runListen (std::vector<Track>& tracks, const std::string& label, const std::string& audioDir)
@@ -1649,6 +1904,16 @@ int main (int argc, char** argv)
     if (argc > 4 && std::string (argv[4]) == "humana")
     {
         if (! tracks[0].notes.empty()) runHumanListen (tracks, label, audioDir);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "pista")
+    {
+        if (! tracks[0].notes.empty()) runTrackLab (tracks);
+        return 0;
+    }
+    if (argc > 4 && std::string (argv[4]) == "escuchapista")
+    {
+        if (! tracks[0].notes.empty()) runTrackListen (tracks, label, audioDir);
         return 0;
     }
     if (argc > 4 && std::string (argv[4]) == "melismas")

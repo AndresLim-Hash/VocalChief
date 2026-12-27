@@ -26,6 +26,7 @@ Cada PoC es un target independiente en `poc/`, en una rama `experimental/poc-N`.
 | 5 | **PoC-4 Shifter STUDIO** | D-037 (`L_studio`) | Latencia medida; calidad con saltos ≥ 5ª frente a PSOLA |
 | 6 | **PoC-5 Acordes/tonalidad** | — | RNF-11 con el conjunto sintético + Dagstuhl |
 | 7 | **PoC-8 Runtime** + **PoC-7 Neuronal** | D-040 | Ninguna violación de tiempo real con el audio en marcha; RTF en CPU; MOS interno |
+| 8 | **PoC-10 Modo Pista** (añadida el 27-12-2026, D-079) | Alcance de la v1 y orden de las etapas | Escucha a ciegas del usuario: el duplicado retocado suena mejor que LIVE y le vale |
 
 ## Plan de integración tras la Etapa 4
 1. **Etapa 5:** motor de audio y análisis. Integra PoC-9 (esqueleto), PoC-1/2 y PoC-3. Primer build funcional en VST3 y Standalone.

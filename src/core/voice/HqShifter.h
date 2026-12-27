@@ -80,6 +80,8 @@ public:
     }
 
     int latencySamples() const noexcept { return latency; }
+    /** Cuánto va por delante la entrada del instante al que se aplica la transposición de setVoice(). */
+    int controlLead() const { return st[0].inputLatency(); }
 
     /** out[v] puede ser nullptr para no escribir esa voz. */
     void process (const float* in, float* const* out, int n)
