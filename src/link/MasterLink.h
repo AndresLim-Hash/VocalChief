@@ -98,6 +98,8 @@ public:
     //== Escribir en Live. Solo cuando el usuario pulse un botón. Devuelven el número de la orden (0: no hay dispositivo);
     //   la respuesta llega en info().answer. Live lo deja en su historial de deshacer.
     int setKey (int root, int mask);
+    /** Pista MIDI nueva, al final: a ella irá el siguiente createClip, si se pide después de su respuesta. */
+    int createTrack (const std::string& name);
     /** Clip MIDI nuevo en la pista MIDI seleccionada o, si no lo es, en una nueva. Nunca pisa un clip. */
     int createClip (const std::string& name, double beats, const std::vector<Note>&);
     /** Solo con la canción parada. */

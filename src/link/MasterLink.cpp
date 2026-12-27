@@ -373,6 +373,11 @@ int Receiver::addLocator (double beat, const std::string& name)
     return command ("/ml/do/locator", { body (Writer().add (beat).add (name)) }, ++tickets);
 }
 
+int Receiver::createTrack (const std::string& name)
+{
+    return command ("/ml/do/track", { body (Writer().add (name)) }, ++tickets);
+}
+
 int Receiver::createClip (const std::string& name, double beats, const std::vector<Note>& notes)
 {
     std::vector<std::string> packets;

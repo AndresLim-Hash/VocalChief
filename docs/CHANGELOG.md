@@ -1,6 +1,6 @@
 # Changelog
 
-## [Sin versión] 27-12-2026: tonalidad de Live (rama `master-link`)
+## [0.8.0] 27-12-2026: tonalidad y acordes de Live (MASTER LINK)
 - «Tonalidad de Live»: sigue la escala de Ableton a través del dispositivo MASTER LINK, en LIVE y en Pista. Desactivada por defecto.
 - Admite cualquier escala de 7 notas; las demás pasan a mayor o menor natural según su tercera.
 - Sin señal mantiene la última escala, que se guarda con el proyecto. Con la escala de Live apagada, manda la elegida a mano.
