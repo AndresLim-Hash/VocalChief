@@ -46,10 +46,14 @@ struct Moment
 struct Clip
 {
     enum class Kind { None, Audio, Midi } kind = Kind::None;
-    std::string name, path;
+    std::string name, path; // `path` vacío si no se encuentra el archivo
     bool warped = false;
     double start = 0.0, end = 0.0, bpm = 0.0, semitones = 0.0;
 };
+
+/** Max borra las barras invertidas de las rutas de Windows ("C:UsersAnavoz.wav"). Las recupera buscando las carpetas que
+    encajan; vacío si el archivo no aparece. Lee el disco: nunca desde el hilo de audio. Una ruta con barras vuelve igual. */
+std::string restorePath (const std::string& received);
 
 struct Note { int pitch = 60; double start = 0.0, length = 1.0; int velocity = 100; }; // en pulsos
 
@@ -114,6 +118,7 @@ private:
     std::atomic<long long> lastHeard { -1 };
     mutable std::mutex lock;
     Info current;
+    std::string receivedPath, realPath;                  // la última ruta recuperada (solo el hilo de red)
     Pending pending[2];
     Incoming incoming[2];
     mutable std::mutex patternLock;                      // solo para cambiar `patterns`: el audio lo intenta y sigue

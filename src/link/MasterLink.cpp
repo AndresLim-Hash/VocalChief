@@ -20,6 +20,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#ifdef _WIN32
+ #include <filesystem>
+#endif
 #include <random>
 
 namespace masterlink
@@ -384,6 +387,56 @@ int Receiver::createClip (const std::string& name, double beats, const std::vect
     return packets.empty() ? 0 : command ("/ml/do/clip", packets, ++tickets);
 }
 
+#ifdef _WIN32
+namespace
+{
+/** Busca bajo `folder` un archivo cuya ruta, sin barras, sea `rest`. */
+bool findFile (const std::filesystem::path& folder, const std::wstring& rest, int depth, std::filesystem::path& found)
+{
+    std::error_code error;
+    if (std::filesystem::is_regular_file (folder / rest, error))
+    {
+        found = folder / rest;
+        return true;
+    }
+    if (depth <= 0)
+        return false;
+    std::vector<std::wstring> names;
+    for (std::filesystem::directory_iterator i (folder, std::filesystem::directory_options::skip_permission_denied, error), end; ! error && i != end; i.increment (error))
+    {
+        auto name = i->path().filename().wstring();
+        std::error_code ignored;
+        if (name.size() < rest.size() && rest.compare (0, name.size(), name) == 0 && i->is_directory (ignored))
+            names.push_back (std::move (name));
+    }
+    std::sort (names.begin(), names.end(), [] (const auto& x, const auto& y) { return x.size() > y.size(); });
+    for (const auto& name : names)
+        if (findFile (folder / name, rest.substr (name.size()), depth - 1, found))
+            return true;
+    return false;
+}
+}
+#endif
+
+std::string restorePath (const std::string& received)
+{
+   #ifdef _WIN32
+    if (received.find_first_of ("/\\") != std::string::npos || received.size() < 3 || received[1] != ':')
+        return received.find_first_of ("/\\") != std::string::npos ? received : std::string();
+    try
+    {
+        const auto whole = std::filesystem::u8path (received).wstring();
+        std::filesystem::path found;
+        if (findFile (std::filesystem::path (whole.substr (0, 2) + L"\\"), whole.substr (2), 40, found))
+            return found.u8string();
+    }
+    catch (const std::exception&) {} // texto que no es UTF-8, o una unidad que desaparece
+    return {};
+   #else
+    return received;
+   #endif
+}
+
 Info Receiver::info() const
 {
     const std::lock_guard<std::mutex> guard (lock);
@@ -399,6 +452,12 @@ bool Receiver::handle (const char* data, size_t size)
         || ! integer (a, 0, 1, 1000, version) || version != protocolVersion || a[1].type == 's')
         return false;
     const int id = (int) (long long) std::fmod (a[1].number, 2147483647.0);
+
+    if (address == "/ml/clip" && a.size() > 4 && textOf (a[4]) != receivedPath) // el disco, antes de tomar el cerrojo
+    {
+        receivedPath = textOf (a[4]);
+        realPath = restorePath (receivedPath);
+    }
 
     const std::lock_guard<std::mutex> guard (lock);
     if (address == "/ml/key")
@@ -475,7 +534,7 @@ bool Receiver::handle (const char* data, size_t size)
         for (size_t i = 6; i < 10; ++i)
             if (isText (a[i]))
                 return false;
-        current.clip = { (Clip::Kind) kind, textOf (a[3]), textOf (a[4]), warped != 0, a[6].number, a[7].number, a[8].number, a[9].number };
+        current.clip = { (Clip::Kind) kind, textOf (a[3]), realPath, warped != 0, a[6].number, a[7].number, a[8].number, a[9].number };
     }
     else if (address == "/ml/done")
     {
