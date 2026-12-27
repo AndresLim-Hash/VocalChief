@@ -104,6 +104,14 @@ El usuario lo describe como «robótico o metálico», con voces poco reales y, 
 | Actual | 20,4 % | 15,9 % | 3,01 | 1,58 |
 | Continuo (`setFollowRuns`) | 14,4 % | 11,9 % | 3,66 | 2,68 |
 
-El seguimiento continuo acierta más el intervalo, pero **da más golpes**: todavía no sirve. Está desactivado por defecto y nadie lo ha escuchado.
+Esa primera versión acertaba más el intervalo, pero daba más golpes. Un barrido de 24 ajustes dejó este: paso gradual de 30 ms, sin zona fija entre notas y glide de 30 ms (`RunParams`). En las 40 pistas completas:
 
-**Siguiente paso:** quitar los golpes (transición más ancha entre notas de la escala, histéresis al entrar y salir del seguimiento, glide de más de 15 ms), volver a medir y pasar VcHostTests. Después, escucha con fragmentos ricos en melismas: LIVE, melismas corregidos, y estos con voz humana (`setDetune`, `setTimbre`) y consonantes completas. Los `E5C_*.wav` ya generados no incluyen el arreglo de melismas.
+| Seguimiento | Melisma: tiempo a > 0,5 st | Notas largas | Golpes/s en melisma | Golpes/s en notas largas |
+|---|---|---|---|---|
+| Techo: notas anotadas | 1,3 % | 0,3 % | 1,42 | 0,60 |
+| Actual | 20,4 % | 15,9 % | 3,00 | 1,58 |
+| **Continuo, elegido** | **15,2 %** | **12,1 %** | **1,95** | **1,15** |
+
+Mejora las dos cosas sin añadir latencia, pero queda lejos del techo en el intervalo. Sigue desactivado en el plugin (`setFollowRuns`) hasta la escucha.
+
+**Escucha a ciegas, pendiente:** `poc_audio/ESCUCHAR_E5D.html`, 6 pistas de Vocadito en sus 8 s con más melismas. Compara LIVE, melismas (seguimiento continuo) y natural (seguimiento, consonantes completas, y afinación y timbre propios por voz; 1 ms más, 8,0 ms como máximo).

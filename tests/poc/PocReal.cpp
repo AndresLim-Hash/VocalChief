@@ -1118,60 +1118,99 @@ void runCuts (const std::vector<Track>& tracks)
                  "| %.0f s | %.1f %% | %.1f %% | %.2f por segundo | %.2f por segundo |\n", voicedS, 100 * lostS / voicedS, 100 * edgeS / voicedS, cuts / voicedS, shiftJumps / voicedS);
 }
 
+const vc::LiveEngine::RunParams kRuns {};
+
 /** KI-018, melismas: notas anotadas de menos de 250 ms ligadas a otra. Compara el intervalo que suena con el diatónico de la
     nota anotada, y cuenta los golpes: la armonía se mueve más de 0,7 semitonos en 20 ms y la lead menos de 0,35. */
-void runRuns (const std::vector<Track>& tracks)
+void runRuns (const std::vector<Track>& tracks, bool everything)
 {
-    std::printf ("| Seguimiento | Notas | Notas de melisma | Melisma: tiempo a > 0,5 st | Notas largas: tiempo a > 0,5 st | Golpes por segundo de melisma | Golpes por segundo en notas largas |\n|---|---|---|---|---|---|---|\n");
-    for (int follow = 0; follow < 2; ++follow)
-    {
-        double bad[2] {}, tot[2] {};
-        int hits[2] {}, runs = 0, all = 0;
-        for (const auto& tr : tracks)
-        {
-            if (tr.notes.empty()) continue;
-            const auto key = bestKey (tr);
-            vc::LiveEngine e;
-            e.prepare (tr.sr, tr.reg);
-            e.setGate (0.00316f);
-            e.setScale (key);
-            e.setFollowRuns (follow == 1);
-            e.setVoice (0, { vc::VoiceMode::Diatonic, 0, 2 });
-            const int hop = (int) std::lround (tr.sr * 0.0025);
-            std::vector<float> s ((size_t) hop);
-            float* o[4] = { s.data(), s.data(), s.data(), s.data() };
-            std::vector<double> t, shift;
-            for (size_t pos = 0; pos + (size_t) hop <= tr.x.size(); pos += (size_t) hop)
-            {
-                e.process (tr.x.data() + pos, o, hop);
-                t.push_back (((double) (pos + (size_t) hop) - e.latencySamples()) / tr.sr);
-                shift.push_back (e.voiceShift (0));
-            }
-            for (size_t n = 0; n < tr.notes.size(); ++n)
-            {
-                const auto& a = tr.notes[n];
-                const bool tied = (n > 0 && a.on - tr.notes[n - 1].on - tr.notes[n - 1].dur < 0.03)
-                               || (n + 1 < tr.notes.size() && tr.notes[n + 1].on - a.on - a.dur < 0.03);
-                const int k = a.dur < 0.25 && tied ? 0 : 1;
-                runs += k == 0;
-                ++all;
-                const int note = (int) std::lround (69.0 + 12.0 * std::log2 (a.hz / 440.0));
-                const double want = vc::harmony::diatonic (note, 2, key) - note;
-                double lastHit = -1.0;
-                for (size_t i = 8; i < t.size(); ++i)
+    using RP = vc::LiveEngine::RunParams;
+    struct Cfg { const char* name; int mode; RP p; }; // 0 = actual, 1 = continuo, 2 = notas anotadas (techo de la medida)
+    std::vector<Cfg> cfg { { "Notas anotadas, glide 30 ms", 2, {} }, { "Actual", 0, {} } };
+    static std::vector<std::string> names;
+    names.reserve (64);
+    if (everything)
+        cfg.push_back ({ "Continuo (elegido)", 1, kRuns });
+    else
+        for (float hold : { 0.3f, 0.15f, 0.0f })
+            for (float leave : { 0.6f, 0.9f })
+                for (float blend : { 0.0f, 30.0f })
+                    for (float glide : { 15.0f, 30.0f })
+                    {
+                        char b[96];
+                        std::snprintf (b, sizeof b, "hold %.2f leave %.1f blend %.0f glide %.0f", hold, leave, blend, glide);
+                        names.push_back (b);
+                        cfg.push_back ({ names.back().c_str(), 1, { hold, leave, blend, glide } });
+                    }
+    struct Res { double bad[2] {}, tot[2] {}; int hits[2] {}, runs = 0, all = 0; };
+    std::vector<Res> res (cfg.size());
+    std::atomic<size_t> next { 0 };
+    std::vector<std::thread> pool;
+    for (int th = 0; th < 6; ++th)
+        pool.emplace_back ([&] {
+            for (size_t c; (c = next++) < cfg.size();)
+                for (size_t ti = 0; ti < tracks.size(); ti += everything ? 1 : 4)
                 {
-                    if (t[i] < a.on || t[i] > a.on + a.dur) continue;
-                    const double f1 = tr.gt (t[i]), f0 = tr.gt (t[i - 8]);
-                    if (f1 <= 0.0 || f0 <= 0.0) continue;
-                    tot[k] += 1.0;
-                    bad[k] += std::abs (shift[i] - want) > 0.5;
-                    const double lead = 12.0 * std::log2 (f1 / f0), mov = lead + shift[i] - shift[i - 8];
-                    if (std::abs (mov) > 0.7 && std::abs (lead) < 0.35 && t[i] - lastHit > 0.05) { ++hits[k]; lastHit = t[i]; }
+                    const auto& tr = tracks[ti];
+                    auto& r = res[c];
+                    if (tr.notes.empty()) continue;
+                    const auto key = bestKey (tr);
+                    vc::LiveEngine e;
+                    e.prepare (tr.sr, tr.reg);
+                    e.setGate (0.00316f);
+                    e.setScale (key);
+                    e.setFollowRuns (cfg[c].mode == 1);
+                    e.setRunParams (cfg[c].p);
+                    e.setVoice (0, { vc::VoiceMode::Diatonic, 0, 2 });
+                    auto nominal = [&] (const Note& n) {
+                        const int m = (int) std::lround (69.0 + 12.0 * std::log2 (n.hz / 440.0));
+                        return (double) (vc::harmony::diatonic (m, 2, key) - m);
+                    };
+                    const int hop = (int) std::lround (tr.sr * 0.0025);
+                    const size_t len = std::min (tr.x.size(), (size_t) ((everything ? 1000.0 : 10.0) * tr.sr));
+                    std::vector<float> s ((size_t) hop);
+                    float* o[4] = { s.data(), s.data(), s.data(), s.data() };
+                    std::vector<double> t, shift;
+                    double cur = 3.0;
+                    size_t ni = 0;
+                    for (size_t pos = 0; pos + (size_t) hop <= len; pos += (size_t) hop)
+                    {
+                        if (cfg[c].mode != 2) e.process (tr.x.data() + pos, o, hop);
+                        t.push_back (((double) (pos + (size_t) hop) - e.latencySamples()) / tr.sr);
+                        while (ni + 1 < tr.notes.size() && tr.notes[ni + 1].on <= t.back()) ++ni;
+                        cur += (nominal (tr.notes[ni]) - cur) * 0.25;
+                        shift.push_back (cfg[c].mode == 2 ? cur : e.voiceShift (0));
+                    }
+                    for (size_t n = 0; n < tr.notes.size(); ++n)
+                    {
+                        const auto& a = tr.notes[n];
+                        if (a.on + a.dur > t.back()) break;
+                        const bool tied = (n > 0 && a.on - tr.notes[n - 1].on - tr.notes[n - 1].dur < 0.03)
+                                       || (n + 1 < tr.notes.size() && tr.notes[n + 1].on - a.on - a.dur < 0.03);
+                        const int k = a.dur < 0.25 && tied ? 0 : 1;
+                        r.runs += k == 0;
+                        ++r.all;
+                        const double want = nominal (a);
+                        double lastHit = -1.0;
+                        for (size_t i = std::max<size_t> (8, (size_t) (std::lower_bound (t.begin(), t.end(), a.on) - t.begin())); i < t.size() && t[i] <= a.on + a.dur; ++i)
+                        {
+                            const double f1 = tr.gt (t[i]), f0 = tr.gt (t[i - 8]);
+                            if (f1 <= 0.0 || f0 <= 0.0) continue;
+                            r.tot[k] += 1.0;
+                            r.bad[k] += std::abs (shift[i] - want) > 0.5;
+                            const double lead = 12.0 * std::log2 (f1 / f0), mov = lead + shift[i] - shift[i - 8];
+                            if (std::abs (mov) > 0.7 && std::abs (lead) < 0.35 && t[i] - lastHit > 0.05) { ++r.hits[k]; lastHit = t[i]; }
+                        }
+                    }
                 }
-            }
-        }
-        std::printf ("| %s | %d | %d | %.1f %% | %.1f %% | %.2f | %.2f |\n", follow ? "Continuo" : "Actual", all, runs, 100 * bad[0] / tot[0], 100 * bad[1] / tot[1],
-                     hits[0] / (tot[0] * 0.0025), hits[1] / (tot[1] * 0.0025));
+        });
+    for (auto& t : pool) t.join();
+    std::printf ("%d notas, %d de melisma\n\n| Seguimiento | Melisma: tiempo a > 0,5 st | Notas largas: tiempo a > 0,5 st | Golpes/s en melisma | Golpes/s en notas largas |\n|---|---|---|---|---|\n", res[0].all, res[0].runs);
+    for (size_t c = 0; c < cfg.size(); ++c)
+    {
+        const auto& r = res[c];
+        std::printf ("| %s | %.1f %% | %.1f %% | %.2f | %.2f |\n", cfg[c].name, 100 * r.bad[0] / r.tot[0], 100 * r.bad[1] / r.tot[1],
+                     r.hits[0] / (r.tot[0] * 0.0025), r.hits[1] / (r.tot[1] * 0.0025));
     }
 }
 
@@ -1249,36 +1288,60 @@ void runTrioListen (std::vector<Track>& tracks, const std::string& label, const 
 }
 
 //==============================================================================
-/** KI-018, «robótico»: consonantes completas y voz humana, por separado y juntas, sobre LIVE. Y voces sueltas, reales y del motor. */
+/** KI-018, «robótico»: LIVE, con seguimiento de melismas, y además con voz natural (consonantes completas, afinación y timbre
+    propios). Seis pistas distintas, dos por tesitura, en sus 8 s con más notas de melisma. */
 void runHumanListen (std::vector<Track>& tracks, const std::string& label, const std::string& audioDir)
 {
+    struct Pick { size_t track; double from; int runs; };
     std::sort (tracks.begin(), tracks.end(), [] (auto& a, auto& b) { return a.medianF0 < b.medianF0; });
-    const char* tag[3] = { "grave", "media", "aguda" };
-    const size_t pick[3] = { 0, tracks.size() / 2, tracks.size() - 1 };
-    const char* names[4] = { "live", "consonantes", "humana", "ambas" };
+    std::vector<Pick> best;
+    for (size_t k = 0; k < tracks.size(); ++k)
+    {
+        const auto& tr = tracks[k];
+        std::vector<double> on;
+        for (size_t n = 1; n < tr.notes.size(); ++n)
+            if (tr.notes[n].dur < 0.25 && tr.notes[n].on - tr.notes[n - 1].on - tr.notes[n - 1].dur < 0.03) on.push_back (tr.notes[n].on);
+        Pick p { k, 0.0, -1 };
+        for (double s : on)
+        {
+            const double from = std::max (0.0, s - 0.3);
+            const int c = (int) std::count_if (on.begin(), on.end(), [&] (double x) { return x >= from && x < from + 8.0; });
+            if (c > p.runs && (from + 8.0) * tr.sr < (double) tr.x.size()) p = { k, from, c };
+        }
+        best.push_back (p);
+    }
+    std::vector<Pick> picks;
+    for (size_t g = 0; g < 3; ++g)
+    {
+        std::vector<Pick> part (best.begin() + (long) (g * best.size() / 3), best.begin() + (long) ((g + 1) * best.size() / 3));
+        std::sort (part.begin(), part.end(), [] (auto& a, auto& b) { return a.runs > b.runs; });
+        picks.push_back (part[0]);
+        picks.push_back (part[1]);
+    }
+    const char* tag[6] = { "grave1", "grave2", "media1", "media2", "aguda1", "aguda2" };
+    const char* names[3] = { "live", "melismas", "natural" };
     const float pans[4] = { -0.5f, 0.5f, -0.2f, 0.2f }, timbre[4] = { 1.05f, 0.95f, 0.94f, 1.04f };
     const int degrees[4] = { 4, 2, -3, -7 };
     auto energy = [] (const std::vector<float>& y) { double e = 1e-9; for (float s : y) e += (double) s * s; return e; };
-    for (int p = 0; p < 3; ++p)
+    for (size_t p = 0; p < 6; ++p)
     {
-        Track tr = tracks[pick[p]];
-        const auto first = std::find_if (tr.f0.begin(), tr.f0.end(), [] (double f) { return f > 0.0; });
-        const size_t from = (size_t) (std::max (0.0, tr.t[(size_t) (first - tr.f0.begin())] - 0.3) * tr.sr);
-        const size_t len = std::min (tr.x.size() - from, (size_t) (8.0 * tr.sr));
+        Track tr = tracks[picks[p].track];
+        const size_t from = (size_t) (picks[p].from * tr.sr), len = std::min (tr.x.size() - from, (size_t) (8.0 * tr.sr));
         const auto key = bestKey (tr);
         tr.x.resize (from + len);
         tr.x.resize (from + len + (size_t) (0.2 * tr.sr), 0.0f);
         const std::vector<float> dry (tr.x.begin() + (long) from, tr.x.begin() + (long) (from + len));
-        const std::string base = audioDir + "/E5C_" + label + "_" + tag[p];
-        std::vector<std::vector<float>> solo (4), mix (4);
+        const std::string base = audioDir + "/E5D_" + label + "_" + tag[p];
+        std::vector<std::vector<float>> solo (3), mix (3);
         double worstMs = 0.0;
-        for (int c = 0; c < 4; ++c)
+        for (int c = 0; c < 3; ++c)
         {
-            const bool full = c & 1, human = c & 2;
+            const bool full = c == 2, human = c == 2;
             vc::LiveEngine e;
             e.prepare (tr.sr, tr.reg, human ? (int) std::ceil (0.001 * tr.sr) : 0);
             e.setGate (0.00316f);
             e.setScale (key);
+            e.setFollowRuns (c > 0);
             e.setUnvoicedGain (full ? 1.0f : 0.25f);
             for (int v = 0; v < 4; ++v)
             {
@@ -1330,37 +1393,15 @@ void runHumanListen (std::vector<Track>& tracks, const std::string& label, const
                 const float g = (float) std::sqrt (energy ((*group)[0]) / energy (y));
                 for (float& s : y) peak = std::max (peak, std::abs (s *= g));
             }
-            for (int c = 0; c < 4; ++c)
+            for (int c = 0; c < 3; ++c)
             {
                 for (auto& s : (*group)[(size_t) c]) s *= std::min (1.0f, 0.95f / peak);
                 poc::writeWav (base + (group == &solo ? "_tercera_" : "_armonia_") + names[c] + ".wav", (*group)[(size_t) c], group == &solo ? 1 : 2, (int) tr.sr);
             }
         }
-        std::printf ("%s: %s, %s, latencia maxima %.1f ms\n", base.c_str(), tr.name.c_str(), vc::registerName (tr.reg), worstMs);
-
-        // Voz suelta: una real que no sale en las otras filas, y la misma voz procesada por LIVE (3ª arriba fija).
-        size_t other = (pick[p] + tracks.size() / 4 + 1) % tracks.size();
-        while (other == pick[0] || other == pick[1] || other == pick[2]) other = (other + 1) % tracks.size();
-        const Track& ot = tracks[other];
-        const auto f2 = std::find_if (ot.f0.begin(), ot.f0.end(), [] (double f) { return f > 0.0; });
-        const size_t a = (size_t) (std::max (0.0, ot.t[(size_t) (f2 - ot.f0.begin())] - 0.3) * ot.sr), m = std::min (ot.x.size() - a, (size_t) (8.0 * ot.sr));
-        std::array<vc::VoiceSetup, 4> fixed;
-        fixed.fill ({ vc::VoiceMode::Fixed, 3, 0 });
-        Track full = ot;
-        full.x.resize (ot.x.size() + 2000, 0.0f);
-        std::vector<float> h[4];
-        const size_t d = (size_t) runTrio (kLive, full, fixed, {}, h);
-        std::vector<float> real (ot.x.begin() + (long) a, ot.x.begin() + (long) (a + m)), made (h[0].begin() + (long) (a + d), h[0].begin() + (long) (a + d + m));
-        const double target = 0.08 * 0.08 * (double) m;
-        for (auto* y : { &real, &made })
-        {
-            float g = (float) std::sqrt (target / energy (*y)), peak = 1e-6f;
-            for (float s : *y) peak = std::max (peak, std::abs (s));
-            g = std::min (g, 0.95f / peak);
-            for (auto& s : *y) s *= g;
-            poc::writeWav (base + (y == &real ? "_suelta_real.wav" : "_suelta_motor.wav"), *y, 1, (int) ot.sr);
-        }
-        std::printf ("  suelta: %s\n", ot.name.c_str());
+        poc::writeWav (base + "_original.wav", dry, 1, (int) tr.sr);
+        std::printf ("%s: %s, %s, desde %.1f s, %d notas de melisma, latencia maxima %.1f ms\n", base.c_str(), tr.name.c_str(), vc::registerName (tr.reg),
+                     picks[p].from, picks[p].runs, worstMs);
     }
 }
 
@@ -1623,12 +1664,12 @@ int main (int argc, char** argv)
     }
     if (argc > 4 && std::string (argv[4]) == "humana")
     {
-        runHumanListen (tracks, label, audioDir);
+        if (! tracks[0].notes.empty()) runHumanListen (tracks, label, audioDir);
         return 0;
     }
     if (argc > 4 && std::string (argv[4]) == "melismas")
     {
-        runRuns (tracks);
+        if (! tracks[0].notes.empty()) runRuns (tracks, argc > 5);
         return 0;
     }
     if (argc > 4 && std::string (argv[4]) == "trio")
