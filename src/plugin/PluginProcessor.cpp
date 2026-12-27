@@ -27,6 +27,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, NormalisableRange<float> (lo, hi, step), def,
                                                            AudioParameterFloatAttributes().withLabel (unit)));
     };
+    choice ("mode", "Modo", { "LIVE", "Pista" }, 0);
     choice ("outputMode", "Salida", { "MIX", "STEMS" }, 0);
     choice ("register", "Tesitura", { "Grave", "Media", "Aguda" }, 1);
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "alignLead", 1 }, "Alinear lead", false));
@@ -34,6 +35,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     real ("gate", "Puerta", -70.0f, -30.0f, 1.0f, -50.0f, "dB");
     real ("consonants", "Consonantes", 0.0f, 100.0f, 1.0f, 70.0f, "%");
     real ("natural", "Natural", 0.0f, 100.0f, 1.0f, 100.0f, "%");
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "trackLead", 1 }, "Pista: incluir la voz original", false));
+    real ("hardness", u8 ("Pista: afinación dura"), 0.0f, 100.0f, 1.0f, 0.0f, "%");
+    real ("variation", u8 ("Pista: variación propia"), 0.0f, 100.0f, 1.0f, 0.0f, "%");
     real ("glide", "Glide", 0.0f, 300.0f, 1.0f, 30.0f, "ms");
     choice ("key", "Tonalidad", { "Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si" }, 0);
     choice ("scale", "Escala", { "Mayor", "Menor" }, 0);
@@ -66,9 +70,14 @@ VocalChiefProcessor::VocalChiefProcessor()
                           .withOutput ("H2", juce::AudioChannelSet::stereo(), false)
                           .withOutput ("H3", juce::AudioChannelSet::stereo(), false)
                           .withOutput ("H4", juce::AudioChannelSet::stereo(), false)),
-      state (*this, nullptr, "VocalChief", createLayout())
+      state (*this, nullptr, "VocalChief", createLayout()),
+      track ([this] { return trackSettings(); })
 {
     auto get = [this] (const juce::String& id) { auto* p = state.getRawParameterValue (id); jassert (p != nullptr); return p; };
+    modeParam = get ("mode");
+    trackLeadParam = get ("trackLead");
+    hardnessParam = get ("hardness");
+    variationParam = get ("variation");
     outputModeParam = get ("outputMode");
     midiModeParam = get ("midiMode");
     registerParam = get ("register");
@@ -129,7 +138,29 @@ void VocalChiefProcessor::numChannelsChanged() { updateBusInfo(); }
 
 VocalChiefProcessor::Setup VocalChiefProcessor::requestedSetup() const
 {
-    return { juce::jlimit (0, 2, juce::roundToInt (registerParam->load())), alignParam->load() > 0.5f };
+    return { juce::jlimit (0, 2, juce::roundToInt (registerParam->load())), alignParam->load() > 0.5f && ! trackMode() };
+}
+
+/** Lo llama el hilo del modo Pista: solo lee valores atómicos. */
+vc::TrackMode::Settings VocalChiefProcessor::trackSettings() const
+{
+    vc::TrackMode::Settings s;
+    s.enabled = trackMode();
+    s.key = juce::roundToInt (keyParam->load());
+    s.minor = scaleParam->load() > 0.5f;
+    s.hardness = hardnessParam->load() * 0.01f;
+    s.variation = variationParam->load() * 0.01f;
+    for (size_t v = 0; v < s.voices.size(); ++v)
+        s.voices[v] = { (vc::VoiceMode) juce::roundToInt (voiceParams[v].mode->load()), juce::roundToInt (voiceParams[v].semitones->load()),
+                        juce::roundToInt (voiceParams[v].degrees->load()) + firstDegree };
+    return s;
+}
+
+void VocalChiefProcessor::timerCallback()
+{
+    applyPendingLatency();
+    if (track.takeChanged()) // la voz capturada no es un parámetro: hay que decirle al host que el proyecto ha cambiado
+        updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
 }
 
 void VocalChiefProcessor::prepareToPlay (double newSampleRate, int)
@@ -152,6 +183,10 @@ void VocalChiefProcessor::prepareToPlay (double newSampleRate, int)
             s->reset (newSampleRate, 0.02);
     leadGain.reset (newSampleRate, 0.02);
     snapGains = true;
+    lastOut.fill (0.0f);
+    step.fill (0.0f);
+    stepKeep = (float) std::exp (-1.0 / (0.002 * newSampleRate));
+    track.prepare (newSampleRate);
     updateBusInfo();
 
     // La latencia inicial se aplica aquí (fuera del audio): es el valor que el host leerá tras preparar.
@@ -243,6 +278,8 @@ void VocalChiefProcessor::readTransport()
             playing = pos->getIsPlaying();
             if (auto p = pos->getPpqPosition()) telemetry.ppq = *p;
             if (auto b = pos->getBpm(); b && *b > 0.0) telemetry.bpm = *b;
+            if (auto s = pos->getTimeInSamples()) telemetry.sample = *s;
+            else if (telemetry.bpm.load() > 0.0) telemetry.sample = std::llround (telemetry.ppq.load() * 60.0 / telemetry.bpm.load() * getSampleRate());
         }
     telemetry.playing = playing;
     telemetry.nonRealtime = isNonRealtime();
@@ -293,7 +330,9 @@ void VocalChiefProcessor::readParameters (bool bypassed)
             onMain |= 1 << v;
     }
     telemetry.voicesOnMain = onMain;
-    aim (leadGain, bypassed ? 1.0f : gainOf (leadLevelParam->load()));
+    // En Pista la voz original se calla (el duplicado canta solo la armonía), salvo que se pida; al capturar se oye siempre.
+    const bool leadOn = ! trackMode() || trackLeadParam->load() > 0.5f || track.capturing();
+    aim (leadGain, bypassed ? 1.0f : leadOn ? gainOf (leadLevelParam->load()) : 0.0f);
     snapGains = false;
 }
 
@@ -361,6 +400,13 @@ void VocalChiefProcessor::process (juce::AudioBuffer<float>& buffer, juce::MidiB
     auto mainOut = getBusBuffer (buffer, false, 0);
     auto& engine = engines[(size_t) currentRegister];
     double leadSum = 0.0;
+    const bool tracking = trackMode(), switched = tracking != wasTrack;
+    wasTrack = tracking;
+    if (switched && ! tracking)
+    {
+        engine.reset();
+        track.idle();
+    }
 
     // Se trocea en los eventos MIDI (a su muestra exacta) y cada `chunk` muestras.
     auto event = midi.cbegin();
@@ -396,7 +442,21 @@ void VocalChiefProcessor::process (juce::AudioBuffer<float>& buffer, juce::MidiB
         float* voices[vc::numVoices];
         for (int v = 0; v < vc::numVoices; ++v)
             voices[v] = voiceScratch.getWritePointer (v);
-        engine.process (mono, voices, n);
+        bool jump = switched && pos == 0;
+        if (tracking) jump = track.process (mono, voices, n, { telemetry.playing.load(), telemetry.sample.load() + pos }, isNonRealtime()) || jump;
+        else          engine.process (mono, voices, n);
+        for (int v = 0; v < vc::numVoices; ++v)
+        {
+            auto& s = step[(size_t) v];
+            if (jump) s = lastOut[(size_t) v] - voices[v][0]; // el salto se reparte en unos milisegundos
+            if (std::abs (s) > 1.0e-6f)
+                for (int i = 0; i < n; ++i)
+                {
+                    voices[v][i] += s;
+                    s *= stepKeep;
+                }
+            lastOut[(size_t) v] = voices[v][n - 1];
+        }
         writeLead (mainOut, pos, n);
 
         for (int v = 0; v < vc::numVoices; ++v)
@@ -427,7 +487,9 @@ void VocalChiefProcessor::process (juce::AudioBuffer<float>& buffer, juce::MidiB
     telemetry.leadF0 = engine.pitch().voiced ? engine.pitch().f0 : 0.0f;
     telemetry.leadClarity = engine.pitch().clarity;
     for (int v = 0; v < vc::numVoices; ++v)
-        telemetry.voiceNote[v] = engine.voiceNote (v);
+        telemetry.voiceNote[v] = tracking ? track.voiceNote (v) : engine.voiceNote (v);
+    if (tracking)
+        telemetry.leadNote = track.leadNote();
 }
 
 void VocalChiefProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -448,13 +510,20 @@ void VocalChiefProcessor::getStateInformation (juce::MemoryBlock& dest)
             child.setProperty ("value", value->load(), nullptr);
     if (auto xml = tree.createXml())
         copyXmlToBinary (*xml, dest);
+    track.save (dest); // detrás del XML: las versiones anteriores lo ignoran
 }
 
 void VocalChiefProcessor::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (state.state.getType()))
+        {
             state.replaceState (juce::ValueTree::fromXml (*xml));
+            // Formato de copyXmlToBinary: 8 bytes de cabecera, el texto y un cero.
+            const size_t used = 9 + (size_t) juce::ByteOrder::littleEndianInt (static_cast<const char*> (data) + 4);
+            if ((size_t) size > used) track.restore (static_cast<const char*> (data) + used, (size_t) size - used);
+            else                      track.restore (nullptr, 0);
+        }
 }
 
 juce::AudioProcessorEditor* VocalChiefProcessor::createEditor() { return new VocalChiefEditor (*this); }

@@ -18,10 +18,13 @@ struct RenderOptions
     float human = 0.0f;   // 0-1: afinación y tiempo que se mueven por su cuenta
     unsigned seed = 1;
     bool tone = true;     // iguala el tono al de la voz original
+    const std::atomic<bool>* cancel = nullptr; // si pasa a true, el resultado no vale y se vuelve cuanto antes
 };
 
 namespace detail
 {
+inline bool stopped (const std::atomic<bool>* c) noexcept { return c != nullptr && c->load (std::memory_order_relaxed); }
+
 inline float cubic (const std::vector<float>& x, double idx) noexcept
 {
     const auto i = (long) std::floor (idx);
@@ -70,12 +73,12 @@ inline std::vector<float> filled (const Contour& c)
 
 /** PSOLA: marcas de periodo encadenadas por correlación con precisión de fracción de muestra. */
 inline std::vector<float> psola (const std::vector<float>& x, double sr, const Contour& c, const std::vector<float>& pitch,
-                                 const std::vector<float>& curve, float timbre)
+                                 const std::vector<float>& curve, float timbre, const std::atomic<bool>* cancel)
 {
     const double hop = c.hop * sr;
     std::vector<float> y (x.size(), 0.0f);
     const int n = (int) pitch.size();
-    for (int i = 0; i < n;)
+    for (int i = 0; i < n && ! stopped (cancel);)
     {
         if (pitch[(size_t) i] <= 0.0f) { ++i; continue; }
         int e = i;
@@ -101,7 +104,7 @@ inline std::vector<float> psola (const std::vector<float>& x, double sr, const C
         double m = from + period (from);
         m += offCentre (m, period (m));
         marks.push_back (m);
-        while (m + period (m) < to)
+        while (m + period (m) < to && ! stopped (cancel))
         {
             const double T = period (m);
             const int half = (int) (0.6 * T), search = std::max (2, (int) std::ceil (0.12 * T));
@@ -139,7 +142,7 @@ inline std::vector<float> psola (const std::vector<float>& x, double sr, const C
 }
 
 inline std::vector<float> hq (const std::vector<float>& x, double sr, const Contour& c, const std::vector<float>& pitch,
-                              const std::vector<float>& curve, float timbre)
+                              const std::vector<float>& curve, float timbre, const std::atomic<bool>* cancel)
 {
     const int step = 64;
     const double hop = c.hop * sr;
@@ -150,7 +153,7 @@ inline std::vector<float> hq (const std::vector<float>& x, double sr, const Cont
     std::vector<float> in (x), y;
     in.resize ((x.size() + (size_t) delay) / step * step + 2 * step, 0.0f);
     y.assign (in.size(), 0.0f);
-    for (size_t p = 0; p < in.size(); p += step)
+    for (size_t p = 0; p < in.size() && ! stopped (cancel); p += step)
     {
         const double f = ((double) p + step / 2 - lead) / hop;
         const float m = pitch[(size_t) std::clamp ((int) std::lround (f), 0, (int) pitch.size() - 1)];
@@ -177,7 +180,8 @@ inline void matchLevel (std::vector<float>& y, const std::vector<float>& x, doub
 }
 
 /** Iguala el espectro medio de `y` al de `x` en las zonas sonoras, desde 800 Hz y con un máximo de 6 dB (FIR de fase lineal). */
-inline void matchTone (std::vector<float>& y, const std::vector<float>& x, double sr, const Contour& c, const std::vector<float>& pitch)
+inline void matchTone (std::vector<float>& y, const std::vector<float>& x, double sr, const Contour& c, const std::vector<float>& pitch,
+                       const std::atomic<bool>* cancel)
 {
     constexpr double twoPi = 6.283185307179586;
     std::vector<double> centre, gain;
@@ -188,7 +192,7 @@ inline void matchTone (std::vector<float>& y, const std::vector<float>& x, doubl
         // Potencia de la banda: correlación con tres senos por banda y ventana, en una de cada 8 tramas sonoras.
         double px = 1e-12, py = 1e-12;
         for (double g : { f / 1.08, f, f * 1.08 })
-            for (size_t i = 0; i < pitch.size(); i += 8)
+            for (size_t i = 0; i < pitch.size() && ! stopped (cancel); i += 8)
             {
                 const long a = std::lround ((double) i * c.hop * sr) - len / 2;
                 if (pitch[i] <= 0.0f || a < 0 || a + len > (long) x.size())
@@ -230,6 +234,8 @@ inline void matchTone (std::vector<float>& y, const std::vector<float>& x, doubl
     in.resize (in.size() + (size_t) mid + 1, 0.0f);
     for (size_t i = 0; i < y.size(); ++i)
     {
+        if ((i & 0xffff) == 0 && stopped (cancel))
+            return;
         float s = 0.0f;
         for (int k = 0; k < taps; ++k) s += h[(size_t) k] * in[i + (size_t) k];
         y[i] = s;
@@ -272,9 +278,11 @@ inline std::vector<float> render (const std::vector<float>& x, double sr, const 
         }
     }
 
-    auto y = o.method == Method::Psola ? detail::psola (x, sr, c, pitch, curve, o.timbre) : detail::hq (x, sr, c, pitch, curve, o.timbre);
-    if (o.tone)
-        detail::matchTone (y, x, sr, c, pitch);
+    auto y = o.method == Method::Psola ? detail::psola (x, sr, c, pitch, curve, o.timbre, o.cancel) : detail::hq (x, sr, c, pitch, curve, o.timbre, o.cancel);
+    if (o.tone && ! detail::stopped (o.cancel))
+        detail::matchTone (y, x, sr, c, pitch, o.cancel);
+    if (detail::stopped (o.cancel))
+        return y;
     detail::matchLevel (y, x, sr);
 
     // Sonoro y presente (por encima del ruido de la pista).

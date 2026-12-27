@@ -58,6 +58,7 @@ juce::String noteName (int n) { return n < 0 ? juce::String (juce::String::fromU
 
 VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEditor (p), processor (p)
 {
+    addChoice (engineMode, "mode");
     addChoice (key, "key");
     addChoice (scale, "scale");
     addChoice (reg, "register");
@@ -68,11 +69,32 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
     addSlider (consonants, "consonants", Theme::silver);
     addSlider (glide, "glide", Theme::silver);
     addSlider (natural, "natural", Theme::silver);
-    align.box.setButtonText (juce::String::fromUTF8 ("Alinear lead con las armonías"));
-    align.box.setColour (juce::ToggleButton::textColourId, Theme::text);
-    align.box.setColour (juce::ToggleButton::tickColourId, Theme::accent);
-    addAndMakeVisible (align.box);
-    align.attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processor.state, "alignLead", align.box);
+    addSlider (hardness, "hardness", Theme::silver);
+    addSlider (variation, "variation", Theme::silver);
+    auto toggle = [this] (Toggle& t, const char* text, const char* id) {
+        t.box.setButtonText (juce::String::fromUTF8 (text));
+        t.box.setColour (juce::ToggleButton::textColourId, Theme::text);
+        t.box.setColour (juce::ToggleButton::tickColourId, Theme::accent);
+        addAndMakeVisible (t.box);
+        t.attachment = std::make_unique<State::ButtonAttachment> (processor.state, id, t.box);
+    };
+    toggle (align, "Alinear lead con las armonías", "alignLead");
+    toggle (trackLead, "Incluir la voz original", "trackLead");
+    auto button = [this] (juce::TextButton& b, const char* text, std::function<void()> f) {
+        b.setButtonText (juce::String::fromUTF8 (text));
+        b.setColour (juce::TextButton::buttonColourId, Theme::well);
+        b.setColour (juce::TextButton::textColourOffId, Theme::text);
+        b.setColour (juce::ComboBox::outlineColourId, Theme::panelEdge);
+        b.onClick = std::move (f);
+        addAndMakeVisible (b);
+    };
+    button (captureButton, "Capturar", [this] {
+        const auto s = processor.track.status();
+        if (s == vc::TrackMode::Status::Armed || s == vc::TrackMode::Status::Capturing) processor.track.stopCapture();
+        else processor.track.arm();
+    });
+    button (placeButton, "Colocar en el cursor", [this] { processor.track.setStart (processor.songSeconds()); });
+    button (clearButton, "Quitar voz", [this] { processor.track.clear(); });
     for (int v = 0; v < vc::numVoices; ++v)
     {
         auto& s = strips[(size_t) v];
@@ -125,6 +147,18 @@ void VocalChiefEditor::timerCallback()
         s.semitones.box.setVisible (mode == (int) vc::VoiceMode::Fixed);
         s.degrees.box.setVisible (mode == (int) vc::VoiceMode::Diatonic);
     }
+    // Y cada motor, solo los suyos.
+    const bool tracking = processor.trackMode();
+    for (auto* c : std::initializer_list<juce::Component*> { &reg.box, &midiMode.box, &gate.box, &consonants.box, &glide.box, &natural.box, &align.box })
+        c->setVisible (! tracking);
+    for (auto* c : std::initializer_list<juce::Component*> { &hardness.box, &variation.box, &trackLead.box, &captureButton, &placeButton, &clearButton })
+        c->setVisible (tracking);
+    const auto s = processor.track.status();
+    const bool busy = s == vc::TrackMode::Status::Armed || s == vc::TrackMode::Status::Capturing, has = processor.track.overview() != nullptr;
+    captureButton.setButtonText (s == vc::TrackMode::Status::Armed ? "Cancelar" : busy ? "Terminar captura" : has ? "Capturar de nuevo" : "Capturar");
+    captureButton.setColour (juce::TextButton::buttonColourId, busy ? Theme::danger.darker (0.4f) : Theme::well);
+    placeButton.setEnabled (has && ! busy);
+    clearButton.setEnabled (has && ! busy);
     repaint();
 }
 
@@ -157,6 +191,13 @@ void VocalChiefEditor::resized()
     glide.box.setBounds (cell (385, 3));
     natural.box.setBounds (cell (385, 4));
     align.box.setBounds (28, 556, 250, 24);
+    engineMode.box.setBounds (300, 18, 146, 26);
+    trackLead.box.setBounds (28, 556, 250, 24);
+    hardness.box.setBounds (cell (385, 1));
+    variation.box.setBounds (cell (385, 2));
+    captureButton.setBounds (34, 174, 130, 24);
+    placeButton.setBounds (172, 174, 150, 24);
+    clearButton.setBounds (330, 174, 102, 24);
 }
 
 void VocalChiefEditor::paint (juce::Graphics& g)
@@ -174,12 +215,15 @@ void VocalChiefEditor::paint (juce::Graphics& g)
     g.drawText ("CHIEF", 20 + vocalWidth, 10, 120, 32, juce::Justification::centredLeft);
     g.setFont (Theme::caps (10.0f));
     g.setColour (Theme::dim);
-    g.drawText (u8 ("BLACKPANDA  ·  LIVE  ·  ") + juce::String (JucePlugin_VersionString), 20, 40, 400, 14, juce::Justification::centredLeft);
+    g.drawText (u8 ("BLACKPANDA  ·  ") + (processor.trackMode() ? "PISTA" : "LIVE") + u8 ("  ·  ") + juce::String (JucePlugin_VersionString), 20, 40, 400, 14, juce::Justification::centredLeft);
     g.setFont (Theme::font (12.0f));
     g.drawText (juce::AudioProcessor::getWrapperTypeDescription (processor.wrapperType) + u8 ("   ·   ") + juce::String (processor.getSampleRate() / 1000.0, 1)
                     + " kHz", 580, 18, 300, 20, juce::Justification::centredRight);
 
     // Voz principal: qué está haciendo y qué nota se ha decidido.
+    if (processor.trackMode())
+        paintTrack (g);
+    else
     {
         auto area = juce::Rectangle<int> (20, 66, 426, 140);
         drawPanel (g, area, "VOZ PRINCIPAL", Theme::accent);
@@ -242,7 +286,7 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         g.setFont (Theme::font (12.0f));
         g.setColour (Theme::dim);
         if (strips[(size_t) v].mode.box.getSelectedItemIndex() == (int) vc::VoiceMode::Midi)
-            g.drawText (u8 ("Canta la nota MIDI"), area.getX() + 12, area.getY() + 85, 180, 24, juce::Justification::centredLeft);
+            g.drawText (processor.trackMode() ? u8 ("Todavía sin MIDI en Pista") : u8 ("Canta la nota MIDI"), area.getX() + 12, area.getY() + 85, 180, 24, juce::Justification::centredLeft);
         g.drawText ("Nivel", area.getX() + 12, area.getY() + 114, 40, 24, juce::Justification::centredLeft);
         g.drawText ("Pan", area.getX() + 12, area.getY() + 138, 40, 24, juce::Justification::centredLeft);
     }
@@ -252,16 +296,116 @@ void VocalChiefEditor::paint (juce::Graphics& g)
     g.setColour (Theme::dim);
     static const char* left[] = { "Tonalidad", "Tesitura", "MIDI", "Salida" };
     static const char* right[] = { "Nivel lead", "Puerta", "Consonantes", "Glide", "Natural" };
+    static const char* trackLeft[] = { "Tonalidad", "", "", "Salida" };
+    static const char* trackRight[] = { "Nivel lead", "Afin. dura", "Variación", "", "" };
+    const bool tracking = processor.trackMode();
     for (int i = 0; i < 5; ++i)
     {
+        if (tracking)
+        {
+            if (i < 4) g.drawText (trackLeft[i], 32, 440 + i * 29, 78, 24, juce::Justification::centredLeft);
+            g.drawText (u8 (trackRight[i]), 299, 440 + i * 29, 86, 24, juce::Justification::centredLeft);
+            continue;
+        }
         if (i < 4) g.drawText (left[i], 32, 440 + i * 29, 78, 24, juce::Justification::centredLeft);
         g.drawText (right[i], 299, 440 + i * 29, 86, 24, juce::Justification::centredLeft);
     }
     auto help = juce::Rectangle<int> (580, 440, 286, 140);
+    if (tracking)
+    {
+        g.drawFittedText (u8 ("1. Pulsa «Capturar» y reproduce la canción: el plugin guarda la voz de esta pista. También puedes arrastrar un archivo de audio.\n"
+                              "2. Elige tonalidad e intervalos. Al cambiarlos, las voces se vuelven a calcular.\n\n"
+                              "Afinación dura: 0 % conserva tu vibrato; 100 % clava cada nota.\n"
+                              "Variación: cada voz entra y afina un poco a su aire."), help, juce::Justification::topLeft, 10);
+        return;
+    }
     g.drawFittedText (u8 ("Diatónico: la voz sigue la tonalidad elegida.\n"
                           "Intervalo fijo: siempre los mismos semitonos.\n"
                           "MIDI: canta la nota que tocas.\n\n"
                           "Natural: afinación y timbre propios en cada voz, con dos o más encendidas.\n"
                           "Tesitura: elige la más aguda que cubra tu voz. Grave llega a Re2, Media a La2 y Aguda a Mi3."),
                       help, juce::Justification::topLeft, 9);
+}
+
+/** Panel del modo Pista: estado, forma de onda capturada y cursor de la canción. */
+void VocalChiefEditor::paintTrack (juce::Graphics& g)
+{
+    const auto u8 = [] (const char* s) { return juce::String::fromUTF8 (s); };
+    using Status = vc::TrackMode::Status;
+    using Problem = vc::TrackMode::Problem;
+    const auto area = juce::Rectangle<int> (20, 66, 426, 140);
+    drawPanel (g, area, "PISTA", dragging ? Theme::good : Theme::accent);
+    const auto view = processor.track.overview();
+    const auto status = processor.track.status();
+    const auto clock = [] (double s) {
+        const int total = (int) std::max (0.0, s);
+        return juce::String (total / 60) + ":" + juce::String (total % 60).paddedLeft ('0', 2);
+    };
+
+    juce::String text;
+    auto colour = Theme::text;
+    switch (status)
+    {
+        case Status::Empty:     text = u8 ("Sin voz: captura esta pista o arrastra un audio"); break;
+        case Status::Armed:     text = u8 ("Reproduce la canción para empezar a capturar"); colour = Theme::warning; break;
+        case Status::Capturing: text = "Capturando..."; colour = Theme::danger; break;
+        case Status::Loading:   text = "Leyendo el audio..."; colour = Theme::accent2; break;
+        case Status::Analysing: text = "Buscando las notas..."; colour = Theme::accent2; break;
+        case Status::Rendering: text = u8 ("Calculando las armonías..."); colour = Theme::accent2; break;
+        case Status::Ready:
+            text = "Lista";
+            if (view != nullptr) text << u8 (" · ") << clock (view->seconds) << " desde " << clock (view->start) << u8 (" · ") << view->notes << " notas";
+            colour = Theme::good;
+            if (processor.track.mismatch()) { text = u8 ("La pista ya no coincide con la voz capturada"); colour = Theme::warning; }
+            break;
+    }
+    if (status == Status::Empty || status == Status::Ready)
+        switch (processor.track.problem())
+        {
+            case Problem::None:    break;
+            case Problem::Silence: text = u8 ("No ha llegado voz: no se ha capturado nada"); colour = Theme::danger; break;
+            case Problem::BadFile: text = u8 ("No se puede leer ese audio"); colour = Theme::danger; break;
+            case Problem::TooLong: text = u8 ("Audio demasiado largo (máximo, 10 minutos)"); colour = Theme::danger; break;
+        }
+    if (! processor.telemetry.hasTransport.load())
+    {
+        text = u8 ("Este modo necesita un DAW: aquí no hay canción que seguir");
+        colour = Theme::warning;
+    }
+    g.setFont (Theme::font (13.0f));
+    g.setColour (dragging ? Theme::good : colour);
+    g.drawText (dragging ? u8 ("Suelta el audio: se coloca en el cursor de la canción") : text, area.getX() + 90, area.getY() + 7, area.getWidth() - 104, 18, juce::Justification::centredRight);
+
+    const auto wave = juce::Rectangle<float> (34.0f, 98.0f, 398.0f, 68.0f);
+    g.setColour (Theme::well);
+    g.fillRoundedRectangle (wave, 4.0f);
+    if (view == nullptr || view->seconds <= 0.0)
+        return;
+    float peak = 1.0e-4f;
+    for (float p : view->peaks) peak = std::max (peak, p);
+    g.setColour (Theme::accent.withAlpha (0.75f));
+    for (size_t i = 0; i < view->peaks.size(); ++i)
+    {
+        const float h = std::max (1.0f, 60.0f * view->peaks[i] / peak);
+        g.fillRect (wave.getX() + wave.getWidth() * (float) i / (float) view->peaks.size(), wave.getCentreY() - h * 0.5f, 1.0f, h);
+    }
+    const double at = (processor.songSeconds() - view->start) / view->seconds;
+    if (at >= 0.0 && at <= 1.0)
+    {
+        g.setColour (Theme::text);
+        g.fillRect (wave.getX() + wave.getWidth() * (float) at, wave.getY(), 1.5f, wave.getHeight());
+    }
+}
+
+bool VocalChiefEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return processor.trackMode() && files.size() == 1
+        && juce::File (files[0]).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3");
+}
+
+void VocalChiefEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    dragging = false;
+    if (files.size() == 1)
+        processor.track.loadFile (juce::File (files[0]), processor.songSeconds());
 }

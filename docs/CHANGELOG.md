@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.0] 27-12-2026: modo Pista (D-079, D-080)
+- Selector LIVE / Pista. En Pista, el plugin captura la voz de la pista (o se arrastra un audio), encuentra las notas y la hace cantar hasta cuatro armonías, sin latencia.
+- Controles nuevos: afinación dura, variación propia e incluir la voz original.
+- La voz capturada se guarda dentro del proyecto.
+- VcHostTests: 101 comprobaciones. Sin probar aún en Ableton.
+
 ## [0.5.2] 27-12-2026: armonías más naturales (KI-018, D-078)
 - Melismas: mientras la voz se mueve, la armonía recorre la escala con ella en vez de esperar a la nota.
 - Claridad: consonantes sin golpe grave, agudo repuesto en las notas y puerta según el ruido de fondo.

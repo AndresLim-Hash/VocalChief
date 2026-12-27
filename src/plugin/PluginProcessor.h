@@ -1,9 +1,10 @@
-// VocalChief: procesador. Etapa 5: modo LIVE con el motor del núcleo (tono, notas y cuatro voces PSOLA).
+// VocalChief: procesador. Dos modos: LIVE (motor del núcleo: tono, notas y cuatro voces PSOLA) y Pista (TrackMode.h).
 // La lead pasa intacta. Las armonías salen por la principal (MIX) o por H1-H4 (STEMS). La tesitura y la alineación de la
 // lead cambian la latencia, así que solo se aplican con el transporte parado (D-025).
 #pragma once
 
 #include "../core/engine/LiveEngine.h"
+#include "TrackMode.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
@@ -27,6 +28,7 @@ struct Telemetry
     std::atomic<bool> stemsActive { false }, stemsFallback { false };
     std::atomic<bool> hasTransport { false }, playing { false }, nonRealtime { false };
     std::atomic<double> ppq { 0.0 }, bpm { 0.0 };
+    std::atomic<long long> sample { 0 };                 // posición de la canción, en muestras
     std::atomic<int> maxBlockSeen { 0 }, latencyApplied { 0 };
     std::atomic<bool> latencyPending { false };
     std::atomic<long long> blocks { 0 };
@@ -70,11 +72,17 @@ public:
 
     juce::AudioProcessorValueTreeState state;
     vc::Telemetry telemetry;
+    vc::TrackMode track;                                  // después de `state`: su hilo lee los parámetros
+
+    bool trackMode() const { return modeParam->load() > 0.5f; }
+    /** Posición de la canción en segundos (la última conocida). */
+    double songSeconds() const { return (double) telemetry.sample.load() / std::max (1.0, getSampleRate()); }
 
     static constexpr int firstDegree = -9;               // índice 0 del parámetro de grados
 
 private:
-    void timerCallback() override { applyPendingLatency(); }
+    void timerCallback() override;
+    vc::TrackMode::Settings trackSettings() const;
     struct Setup { int reg = 1; bool align = false; };
     Setup requestedSetup() const;
     int latencyOf (const Setup& s) const { return s.align ? engines[(size_t) s.reg].latencySamples() : 0; }
@@ -93,6 +101,9 @@ private:
     std::atomic<int> appliedRegister { 1 }, appliedLatency { 0 };
     std::atomic<bool> appliedAlign { false };
     int currentRegister = 1;                             // solo hilo de audio
+    bool wasTrack = false;
+    std::array<float, vc::numVoices> lastOut {}, step {}; // suaviza los saltos del modo Pista
+    float stepKeep = 0.99f;
 
     juce::AudioBuffer<float> delayLine;                  // lead estéreo, para alinearla con las armonías
     int delayWrite = 0;
@@ -108,6 +119,7 @@ private:
 
     struct VoiceParams { std::atomic<float>*mode, *semitones, *degrees, *level, *pan; };
     std::array<VoiceParams, vc::numVoices> voiceParams {};
+    std::atomic<float>*modeParam = nullptr, *trackLeadParam = nullptr, *hardnessParam = nullptr, *variationParam = nullptr;
     std::atomic<float>*outputModeParam = nullptr, *midiModeParam = nullptr, *registerParam = nullptr, *alignParam = nullptr,
         *leadLevelParam = nullptr, *gateParam = nullptr, *consonantsParam = nullptr, *naturalParam = nullptr, *glideParam = nullptr, *keyParam = nullptr,
         *scaleParam = nullptr;

@@ -1,6 +1,6 @@
 # PoC-10: modo Pista (retocar una voz grabada para que cante la armonía)
 
-Fecha: 27-12-2026. Estado: medida y escucha hechas; **plan aprobado el 27-12-2026**, P1 cumplido, P2 pendiente de visto bueno. Nada de esto está en el plugin.
+Fecha: 27-12-2026. Estado: medida y escucha hechas; **plan aprobado el 27-12-2026**, P1 cumplido, P2 programado y pendiente de Ableton. Nada de esto está en el plugin.
 
 ## Qué pide el usuario
 Duplicar la pista de la lead, poner VocalChief en el duplicado y que esa misma voz, con su timbre y sus matices, cante otras notas: como Melodyne o Autotune, pero hacia una armonía.
@@ -113,5 +113,28 @@ Una etapa propia, por bloques. Cada bloque termina con algo que el usuario puede
 
 **A vigilar:** en la aguda nueva, la zona de 2,5 kHz sube 5–6 dB con todos los métodos, también el de antes; el usuario no la ha señalado como estridente.
 
+## P2. Modo Pista en el plugin (0.6.0, 27-12-2026; falta Ableton)
+**Qué hace** (`src/plugin/TrackMode.{h,cpp}`):
+- **Entrada:** «Capturar» graba la voz de la pista mientras suena la canción (hasta 10 minutos) y termina al parar, al saltar de sitio o en un bucle. También se puede arrastrar un archivo (WAV, AIFF, FLAC, OGG o MP3): se coloca en el cursor, y «Colocar en el cursor» lo mueve.
+- **Cálculo:** en un hilo propio de baja prioridad, una tarea por voz. Mientras se recalcula sigue sonando lo anterior; solo se repiten las voces que cambian. La tesitura se elige sola.
+- **Reproducción:** cada voz se lee en la posición de la canción que da el DAW. Latencia 0. Los saltos se suavizan en unos 2 ms.
+- **Voz original:** callada por defecto (el duplicado canta solo la armonía); se puede incluir. Mientras se captura, se oye.
+- **Controles:** tonalidad, escala, modo e intervalo de cada voz, «Afin. dura» (0 % conserva el vibrato; 100 % lo quita) y «Variación» (apagada por defecto).
+- **Avisos:** captura en silencio, archivo ilegible o demasiado largo, y pista que ya no coincide con lo capturado.
+- **Proyecto:** la voz va dentro, en FLAC de 24 bits, detrás del estado de siempre: las versiones anteriores la ignoran. Si una de ellas vuelve a guardar el proyecto, la voz se pierde.
+- **Exportar:** si el DAW avisa de que no va en tiempo real, se espera a que las voces estén calculadas (máximo, 2 minutos).
+
+| Medida (este PC, 48 kHz) | Resultado |
+|---|---|
+| VcHostTests | 101 de 101, 25 nuevas |
+| Canción de 4 min con 4 voces | lista en 27 s tras capturar |
+| Cambiar una voz de esa canción | 9 s |
+| Lo que ocupa en el proyecto | 9,1 MB (voz sintética; una real puede ocupar más) |
+| Memoria reservada en el hilo de audio | ninguna |
+
+**Límites conocidos:** no funciona en la Standalone (no hay canción que seguir); las voces en modo MIDI callan hasta P5; si cambia el tempo después de capturar, hay que volver a capturar.
+
+**Falta en Ableton:** posición y bucles reales, exportar, cerrar y reabrir el proyecto, deshacer, y si admite arrastrar clips a la ventana.
+
 ## Sin probar todavía
-Captura desde el DAW, arrastrar audio, editor de notas, mover tiempos, varias voces a la vez y la voz del propio usuario.
+Editor de notas, mover tiempos, varias voces a la vez y la voz del propio usuario.

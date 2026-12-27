@@ -42,12 +42,14 @@ void check (bool ok, const juce::String& name)
 struct FakeHead : juce::AudioPlayHead
 {
     bool playing = false;
+    long long sample = -1; // -1: el host no la da
     juce::Optional<PositionInfo> getPosition() const override
     {
         PositionInfo p;
         p.setIsPlaying (playing);
         p.setBpm (120.0);
         p.setPpqPosition (0.0);
+        if (sample >= 0) p.setTimeInSamples ((juce::int64) sample);
         return p;
     }
 };
@@ -534,6 +536,268 @@ void testTrackMode()
     check (vc::track::render (std::vector<float> (4800, 0.0f), sr, none, vc::track::shiftCurve (none, {}, [] (auto&) { return 0.0f; })).size() == 4800, "Pista: una pista vacía no rompe"_u);
 }
 
+/** Reproduce la canción desde `from` con `song` en la pista a partir de la muestra 0, como haría un DAW. */
+juce::AudioBuffer<float> playSong (VocalChiefProcessor& p, FakeHead& head, const std::vector<float>& song, long long from, int n, int size = block)
+{
+    juce::AudioBuffer<float> out (2, n), buf (channelsFor (p), size);
+    head.playing = true;
+    juce::MidiBuffer midi;
+    for (int pos = 0; pos < n;)
+    {
+        const int m = std::min (size, n - pos);
+        buf.setSize (channelsFor (p), m, false, false, true);
+        buf.clear();
+        head.sample = from + pos;
+        auto in = p.getBusBuffer (buf, true, 0);
+        for (int i = 0; i < m; ++i)
+            if (from + pos + i < (long long) song.size()) in.setSample (0, i, song[(size_t) (from + pos + i)]);
+        p.processBlock (buf, midi);
+        for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, buf, c, 0, m);
+        pos += m;
+    }
+    return out;
+}
+
+void stopSong (VocalChiefProcessor& p, FakeHead& head)
+{
+    head.playing = false;
+    juce::AudioBuffer<float> buf (channelsFor (p), block);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 20; ++i) { buf.clear(); p.processBlock (buf, midi); }
+}
+
+/** Canción: 0,5 s de silencio, La3 (1 s), pausa (0,3 s), Do4 (1 s). */
+std::vector<float> testSong (double rate = sr)
+{
+    std::vector<float> x ((size_t) (0.5 * rate), 0.0f);
+    const auto a = steady (1.0, hz (57), rate), b = steady (1.0, hz (60), rate);
+    x.insert (x.end(), a.begin(), a.end());
+    x.insert (x.end(), (size_t) (0.3 * rate), 0.0f);
+    x.insert (x.end(), b.begin(), b.end());
+    x.insert (x.end(), (size_t) (0.2 * rate), 0.0f);
+    return x;
+}
+
+/** Nota (MIDI, con decimales) que suena entre dos instantes del canal izquierdo. */
+float noteIn (const juce::AudioBuffer<float>& b, double from, double to, double rate = sr)
+{
+    const std::vector<float> x (b.getReadPointer (0) + (int) (from * rate), b.getReadPointer (0) + (int) (to * rate));
+    auto c = vc::track::analyse (x, rate, vc::Register::Grave);
+    std::vector<float> v;
+    for (float p : c.pitch) if (p > 0.0f) v.push_back (p);
+    if (v.size() < c.pitch.size() / 2) return 0.0f;
+    std::nth_element (v.begin(), v.begin() + (long) (v.size() / 2), v.end());
+    return v[v.size() / 2];
+}
+
+std::unique_ptr<VocalChiefProcessor> makeTrack (FakeHead& head, double rate = sr)
+{
+    auto p = make (0, false, false, rate);
+    p->setPlayHead (&head);
+    set (*p, "mode", 1.0f);
+    allModes (*p, vc::VoiceMode::Off);
+    set (*p, "h1Mode", 1.0f); // intervalo fijo, 5ª arriba
+    set (*p, "h1Semitones", 7.0f);
+    return p;
+}
+
+float maxStep (const juce::AudioBuffer<float>& b)
+{
+    float m = 0.0f;
+    for (int i = 1; i < b.getNumSamples(); ++i) m = std::max (m, std::abs (b.getSample (0, i) - b.getSample (0, i - 1)));
+    return m;
+}
+
+void testTrackPlugin()
+{
+    using Status = vc::TrackMode::Status;
+    const auto song = testSong();
+    const int all = (int) song.size();
+    FakeHead head;
+    auto p = makeTrack (head);
+    head.sample = 0;
+    check (p->track.status() == Status::Empty && playSong (*p, head, song, 0, all).getMagnitude (0, all) < 1.0e-6f, "Pista vacía: silencio, sin la voz original"_u);
+    stopSong (*p, head);
+
+    p->track.arm();
+    stopSong (*p, head);
+    check (p->track.status() == Status::Armed, "Pista: armada, espera a que suene la canción"_u);
+    const auto heard = playSong (*p, head, song, 0, all);
+    check (p->track.status() == Status::Capturing && rms (heard.getReadPointer (0), all / 4, 9600) > 0.01f, "Pista: captura mientras suena y se oye la voz");
+    stopSong (*p, head);
+    check (p->track.waitUntilReady (20000) && p->track.overview() != nullptr && p->track.overview()->notes == 2, "Pista: al parar, analiza y encuentra las dos notas");
+
+    const auto out = playSong (*p, head, song, 0, all);
+    check (std::abs (noteIn (out, 0.7, 1.4) - 64.0f) < 0.15f && std::abs (noteIn (out, 2.0, 2.7) - 67.0f) < 0.15f, "Pista: canta la 5ª de cada nota en su sitio"_u);
+    check (out.getMagnitude (0, (int) (0.45 * sr)) < 1.0e-3f && rms (out.getReadPointer (0), (int) (0.55 * sr), 4800) > 0.01f, "Pista: entra a tiempo");
+    check (! p->track.mismatch(), "Pista: reconoce que la voz es la capturada");
+
+    const auto half = playSong (*p, head, song, all / 2, all / 2, 333);
+    float diff = 0.0f;
+    for (int i = 2400; i < all / 2 - 1; ++i) diff = std::max (diff, std::abs (half.getSample (0, i) - out.getSample (0, all / 2 + i)));
+    check (diff < 1.0e-5f, "Pista: desde la mitad y con otro bloque suena lo mismo");
+
+    // Salto de cursor en plena nota, como un bucle del DAW.
+    juce::AudioBuffer<float> loop (2, 48000);
+    const auto a = playSong (*p, head, song, 30000, 24001), b = playSong (*p, head, song, 90000, 23999);
+    for (int c = 0; c < 2; ++c) { loop.copyFrom (c, 0, a, c, 0, 24001); loop.copyFrom (c, 24001, b, c, 0, 23999); }
+    check (maxStep (loop) < 1.3f * maxStep (out) + 0.003f, "Pista: saltar de sitio no hace clic (" + juce::String (maxStep (loop), 3) + " / " + juce::String (maxStep (out), 3) + ")");
+
+    set (*p, "trackLead", 1.0f);
+    stopSong (*p, head);
+    set (*p, "h1Mode", 0.0f);
+    p->track.waitUntilReady (20000);
+    const auto lead = playSong (*p, head, song, 0, all);
+    float leadDiff = 0.0f;
+    for (int i = 4800; i < all; ++i) leadDiff = std::max (leadDiff, std::abs (lead.getSample (0, i) - song[(size_t) i]));
+    check (leadDiff < 1.0e-5f, "Pista: con «incluir la voz original», pasa intacta"_u);
+    set (*p, "trackLead", 0.0f);
+    set (*p, "h1Mode", 1.0f);
+
+    // Otra voz en la pista: se avisa.
+    std::vector<float> other (song.size());
+    for (size_t i = 0; i < other.size(); ++i) other[i] = 0.3f * (float) std::sin (0.031 * (double) i);
+    playSong (*p, head, other, 0, all);
+    check (p->track.mismatch(), "Pista: avisa si la pista ha cambiado");
+
+    p->track.waitUntilReady (20000);
+    playSong (*p, head, song, 0, 9600);
+    g_allocs = 0;
+    p->track.arm();
+    stopSong (*p, head);
+    juce::Thread::sleep (300);
+    juce::AudioBuffer<float> buf (channelsFor (*p), block);
+    juce::MidiBuffer midi;
+    head.playing = true;
+    g_armed = true;
+    for (int i = 0; i < 400; ++i) { buf.clear(); head.sample = i * block; p->processBlock (buf, midi); }
+    g_armed = false;
+    check (g_allocs.load() == 0, "Pista: capturar y reproducir no reserva memoria (" + juce::String (g_allocs.load()) + ")");
+    p->track.stopCapture();
+    p->track.waitUntilReady (20000);
+    check (p->track.problem() == vc::TrackMode::Problem::Silence && p->track.overview() != nullptr && p->track.overview()->notes == 2,
+           "Pista: una captura en silencio avisa y no borra la anterior"_u);
+    p->setPlayHead (nullptr);
+}
+
+void testTrackState()
+{
+    const auto song = testSong();
+    const int all = (int) song.size();
+    FakeHead head;
+    auto p = makeTrack (head);
+    p->track.arm();
+    playSong (*p, head, song, 0, all);
+    stopSong (*p, head);
+    p->track.waitUntilReady (20000);
+    const auto before = playSong (*p, head, song, 0, all);
+    stopSong (*p, head);
+    juce::MemoryBlock saved;
+    p->getStateInformation (saved);
+    check (saved.getSize() < song.size() * 3, "Proyecto: la voz ocupa " + juce::String ((double) saved.getSize() / 1024.0, 0) + " KB (" + juce::String ((double) all / sr, 1) + " s)");
+
+    // Abrir y exportar enseguida, sin dar tiempo a calcular.
+    FakeHead head2;
+    auto q = makeTrack (head2);
+    set (*q, "h1Semitones", 0.0f);
+    q->setStateInformation (saved.getData(), (int) saved.getSize());
+    juce::MemoryBlock early;
+    q->getStateInformation (early);
+    check (early.getSize() > saved.getSize() / 2, "Proyecto: guardar justo después de abrir no pierde la voz"_u);
+    q->setNonRealtime (true);
+    const auto exported = playSong (*q, head2, song, 0, all);
+    float diff = 0.0f;
+    for (int i = 4800; i < all; ++i) diff = std::max (diff, std::abs (exported.getSample (0, i) - before.getSample (0, i)));
+    check (diff < 0.01f && rms (exported.getReadPointer (0), all / 4, 9600) > 0.01f, "Proyecto: abrir y exportar enseguida da el mismo audio (diferencia " + juce::String (diff, 5) + ")");
+    q->setNonRealtime (false);
+
+    // El mismo proyecto a otra frecuencia de muestreo.
+    q->setRateAndBufferSizeDetails (44100.0, block);
+    q->prepareToPlay (44100.0, block);
+    q->track.waitUntilReady (20000);
+    const auto low = playSong (*q, head2, testSong (44100.0), 0, (int) (3.0 * 44100.0));
+    check (std::abs (noteIn (low, 0.7, 1.4, 44100.0) - 64.0f) < 0.15f && std::abs (noteIn (low, 2.0, 2.7, 44100.0) - 67.0f) < 0.15f, "Proyecto: a 44,1 kHz sigue en su nota y en su sitio");
+
+    // Voz dañada, cortada o ausente.
+    juce::MemoryBlock bad (saved);
+    for (size_t i = bad.getSize() / 2; i < bad.getSize(); i += 7) bad[i] = (char) (i * 31);
+    q->setStateInformation (bad.getData(), (int) bad.getSize());
+    q->track.waitUntilReady (20000);
+    q->setStateInformation (saved.getData(), (int) saved.getSize() / 2);
+    q->track.waitUntilReady (20000);
+    playSong (*q, head2, song, 0, 9600);
+    check (true, "Proyecto: una voz dañada o cortada no rompe"_u);
+    p->track.clear();
+    p->track.waitUntilReady (5000);
+    juce::MemoryBlock empty;
+    p->getStateInformation (empty);
+    check (empty.getSize() < 20000 && p->track.overview() == nullptr, "Proyecto: al quitar la voz deja de guardarse");
+    p->setStateInformation (saved.getData(), (int) saved.getSize());
+    p->track.waitUntilReady (20000);
+    p->setStateInformation (empty.getData(), (int) empty.getSize());
+    p->track.waitUntilReady (5000);
+    check (p->track.overview() == nullptr, "Proyecto: abrir uno sin voz quita la que había"_u);
+    p->setPlayHead (nullptr);
+    q->setPlayHead (nullptr);
+}
+
+void testTrackFile()
+{
+    // Archivo estéreo a 44,1 kHz colocado en el segundo 2 de una canción a 48 kHz.
+    const auto x = testSong (44100.0);
+    const auto file = juce::File::createTempFile (".wav");
+    {
+        std::unique_ptr<juce::OutputStream> os = file.createOutputStream();
+        juce::WavAudioFormat wav;
+        auto w = wav.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (2).withBitsPerSample (24));
+        const float* ch[2] = { x.data(), x.data() };
+        w->writeFromFloatArrays (ch, 2, (int) x.size());
+    }
+    FakeHead head;
+    auto p = makeTrack (head);
+    p->track.loadFile (file, 2.0);
+    const bool ready = p->track.waitUntilReady (20000);
+    const std::vector<float> none;
+    const auto out = playSong (*p, head, none, 0, (int) (5.0 * sr));
+    check (ready && std::abs (noteIn (out, 2.7, 3.4) - 64.0f) < 0.15f && std::abs (noteIn (out, 4.0, 4.7) - 67.0f) < 0.15f && out.getMagnitude (0, (int) (2.45 * sr)) < 1.0e-3f,
+           "Archivo: se coloca en su segundo y canta la 5ª"_u);
+    p->track.setStart (0.0);
+    p->track.waitUntilReady (20000);
+    check (std::abs (noteIn (playSong (*p, head, none, 0, (int) (2.0 * sr)), 0.7, 1.4) - 64.0f) < 0.15f, "Archivo: «colocar en el cursor» lo mueve"_u);
+    file.replaceWithText ("esto no es audio");
+    p->track.loadFile (file, 0.0);
+    p->track.waitUntilReady (5000);
+    check (p->track.problem() == vc::TrackMode::Problem::BadFile && p->track.overview() != nullptr, "Archivo: uno ilegible avisa y conserva la voz anterior");
+    file.deleteFile();
+
+    // Cuatro minutos: tiempo de cálculo, y cerrar a mitad no espera.
+    std::vector<float> longSong;
+    while (longSong.size() < (size_t) (240.0 * sr)) { const auto s = testSong(); longSong.insert (longSong.end(), s.begin(), s.end()); }
+    allModes (*p, vc::VoiceMode::Diatonic);
+    head.sample = 0;
+    p->track.arm();
+    playSong (*p, head, longSong, 0, (int) longSong.size(), 4096);
+    stopSong (*p, head);
+    auto t0 = juce::Time::getMillisecondCounterHiRes();
+    p->track.waitUntilReady (120000);
+    const double first = (juce::Time::getMillisecondCounterHiRes() - t0) * 0.001;
+    t0 = juce::Time::getMillisecondCounterHiRes();
+    set (*p, "h1Degrees", (float) (5 - VocalChiefProcessor::firstDegree));
+    p->track.waitUntilReady (120000);
+    const double again = (juce::Time::getMillisecondCounterHiRes() - t0) * 0.001;
+    juce::MemoryBlock state;
+    p->getStateInformation (state);
+    check (first < 60.0, "Canción de 4 min, 4 voces: lista en "_u + juce::String (first, 1) + " s; cambiar una voz, " + juce::String (again, 1) + " s; ocupa "
+                             + juce::String ((double) state.getSize() / 1048576.0, 1) + " MB");
+    set (*p, "key", 5.0f);
+    juce::Thread::sleep (600);
+    p->setPlayHead (nullptr);
+    t0 = juce::Time::getMillisecondCounterHiRes();
+    p.reset();
+    const double closing = juce::Time::getMillisecondCounterHiRes() - t0;
+    check (closing < 1000.0, "Cerrar el plugin a mitad del cálculo tarda "_u + juce::String (closing, 0) + " ms");
+}
+
 /** Variación natural: acotada, distinta en cada voz y sin efecto con una sola voz encendida. */
 void testNatural()
 {
@@ -790,9 +1054,30 @@ int main (int argc, char** argv)
         ed.reset();
         return 0;
     }
-    std::printf ("VcHostTests: Etapa 5, modo LIVE\n\n");
+    if (argc > 2 && juce::String (argv[1]) == "--snapshot-pista")
+    {
+        FakeHead head;
+        auto p = makeTrack (head);
+        allModes (*p, vc::VoiceMode::Diatonic);
+        const auto song = testSong();
+        p->track.arm();
+        playSong (*p, head, song, 0, (int) song.size());
+        stopSong (*p, head);
+        p->track.waitUntilReady (20000);
+        playSong (*p, head, song, 0, 48000);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        juce::File out (juce::String::fromUTF8 (argv[2]));
+        out.deleteFile();
+        juce::FileOutputStream os (out);
+        juce::PNGImageFormat().writeImageToStream (img, os);
+        ed.reset();
+        p->setPlayHead (nullptr);
+        return 0;
+    }
+    std::printf ("VcHostTests: modos LIVE y Pista\n\n");
     for (auto* test : { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems,
-                        testClicks, testBypass, testNatural, testTrackMode, testRunsAndClarity, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
+                        testClicks, testBypass, testNatural, testTrackMode, testTrackPlugin, testTrackState, testTrackFile, testRunsAndClarity, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
         test();
     std::printf ("\n%d correctas, %d fallos\n", passes, failures);
     return failures == 0 ? 0 : 1;

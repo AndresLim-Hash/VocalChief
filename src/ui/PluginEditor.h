@@ -4,7 +4,7 @@
 
 #include "../plugin/PluginProcessor.h"
 
-class VocalChiefEditor : public juce::AudioProcessorEditor, private juce::Timer
+class VocalChiefEditor : public juce::AudioProcessorEditor, private juce::Timer, public juce::FileDragAndDropTarget
 {
 public:
     explicit VocalChiefEditor (VocalChiefProcessor&);
@@ -12,6 +12,10 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override { dragging = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override { dragging = false; repaint(); }
+    void filesDropped (const juce::StringArray&, int, int) override;
 
 private:
     // El control se declara antes que su conexión: así la conexión se destruye primero.
@@ -31,11 +35,14 @@ private:
     void addChoice (Choice&, const juce::String& id);
     void addSlider (Fader&, const juce::String& id, juce::Colour);
     juce::Rectangle<int> stripArea (int v) const;
+    void paintTrack (juce::Graphics&);
 
     VocalChiefProcessor& processor;
-    Choice key, scale, reg, midiMode, output;
-    Fader leadLevel, gate, consonants, glide, natural;
-    Toggle align;
+    Choice engineMode, key, scale, reg, midiMode, output;
+    Fader leadLevel, gate, consonants, glide, natural, hardness, variation;
+    Toggle align, trackLead;
+    juce::TextButton captureButton, placeButton, clearButton;
+    bool dragging = false;
     std::array<Strip, vc::numVoices> strips;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefEditor)

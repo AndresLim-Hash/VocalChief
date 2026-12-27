@@ -5,6 +5,7 @@
 #include "../analysis/PitchTracker.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <vector>
@@ -26,7 +27,8 @@ struct Note
 };
 
 /** Altura de toda la pista, con cada trama en el centro de su ventana. */
-inline Contour analyse (const std::vector<float>& x, double sr, Register reg, float gate = 0.00316f)
+inline Contour analyse (const std::vector<float>& x, double sr, Register reg, float gate = 0.00316f,
+                        const std::atomic<bool>* cancel = nullptr)
 {
     PitchTracker pt;
     pt.prepare (sr, reg, PitchMethod::Voted);
@@ -41,6 +43,8 @@ inline Contour analyse (const std::vector<float>& x, double sr, Register reg, fl
     padded.resize (x.size() + (size_t) (half + 2 * hop), 0.0f);
     for (size_t pos = 0; pos + (size_t) hop <= padded.size(); pos += (size_t) hop)
     {
+        if (cancel != nullptr && cancel->load (std::memory_order_relaxed))
+            break;
         pt.push (padded.data() + pos, hop);
         const int i = (int) std::lround (((double) pos + hop - half) / hop);
         if (i < 0 || i >= frames)
@@ -63,6 +67,19 @@ inline float tuning (const Contour& c)
             im += std::sin (6.283185307179586 * p);
         }
     return (float) (std::atan2 (im, re) / 6.283185307179586);
+}
+
+/** Tesitura que cubre la voz: la más aguda cuyo límite queda por debajo del percentil 5 de lo cantado. */
+inline Register registerFor (const Contour& c)
+{
+    std::vector<float> p;
+    for (float v : c.pitch)
+        if (v > 0.0f) p.push_back (v);
+    if (p.empty())
+        return Register::Media;
+    std::nth_element (p.begin(), p.begin() + (long) (p.size() / 20), p.end());
+    const float low = 440.0f * std::pow (2.0f, (p[p.size() / 20] - 69.0f) / 12.0f);
+    return low < registerMinF0 (Register::Media) ? Register::Grave : low < registerMinF0 (Register::Aguda) ? Register::Media : Register::Aguda;
 }
 
 /** Notas por Viterbi: cada trama paga la distancia a su nota (al cuadrado, con tope) y cada cambio de nota paga `change`
@@ -126,7 +143,7 @@ inline std::vector<float> shiftCurve (const Contour& c, const std::vector<Note>&
     std::vector<float> curve (n, 0.0f);
     if (notes.empty())
         return curve;
-    const int half = (int) std::lround (0.04 / c.hop); // paso entre notas ligadas: hasta 40 ms a cada lado
+    const int half = (int) std::lround (0.04 * keep / c.hop); // paso entre notas ligadas: hasta 40 ms a cada lado
     const float tune = tuning (c);
     auto wanted = [&] (const Note& a) { return target (a) + (1.0f - correct) * (a.centre - (float) a.midi) + correct * tune; };
     for (size_t k = 0; k < notes.size(); ++k)

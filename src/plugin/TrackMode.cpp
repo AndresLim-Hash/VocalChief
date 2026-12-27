@@ -1,0 +1,669 @@
+#include "TrackMode.h"
+
+#include <cmath>
+
+namespace vc
+{
+namespace
+{
+constexpr char blobTag[8] = { 'V', 'C', 'P', 'I', 'S', 'T', 'A', '1' };
+struct BlobHeader { double start, scale; juce::int64 bytes; };
+
+/** Cambio de frecuencia de muestreo con sinc y ventana de Hann, sin retraso. */
+std::vector<float> resampled (const std::vector<float>& x, double from, double to)
+{
+    if (std::abs (from - to) < 0.5 || x.empty())
+        return x;
+    constexpr int phases = 512;
+    const double ratio = from / to, cut = 0.96 * std::min (1.0, to / from);
+    const int half = (int) std::ceil (32.0 / cut), taps = 2 * half;
+    std::vector<float> table ((size_t) ((phases + 1) * taps));
+    for (int p = 0; p <= phases; ++p)
+        for (int k = 0; k < taps; ++k)
+        {
+            const double d = k - half + 1 - (double) p / phases, a = juce::MathConstants<double>::pi * d * cut;
+            const double w = std::abs (d) < half ? 0.5 + 0.5 * std::cos (juce::MathConstants<double>::pi * d / half) : 0.0;
+            table[(size_t) (p * taps + k)] = (float) (cut * w * (std::abs (a) < 1e-9 ? 1.0 : std::sin (a) / a));
+        }
+    std::vector<float> y ((size_t) ((double) x.size() / ratio));
+    const auto n = (long long) x.size();
+    for (size_t i = 0; i < y.size(); ++i)
+    {
+        const double at = (double) i * ratio, f = (at - std::floor (at)) * phases;
+        const auto base = (long long) at - half + 1;
+        const int p = (int) f;
+        const float u = (float) (f - p), *a = table.data() + p * taps, *b = a + taps;
+        float s = 0.0f;
+        for (int k = 0; k < taps; ++k)
+            if (base + k >= 0 && base + k < n)
+                s += x[(size_t) (base + k)] * (a[k] + u * (b[k] - a[k]));
+        y[i] = s;
+    }
+    return y;
+}
+
+float peakOf (const std::vector<float>& x)
+{
+    const auto r = juce::FloatVectorOperations::findMinAndMax (x.data(), (int) x.size());
+    return std::max (-r.getStart(), r.getEnd());
+}
+
+struct Worker : juce::Thread
+{
+    explicit Worker (std::function<void()> f) : juce::Thread ("VocalChief voz"), job (std::move (f)) { startThread (Priority::low); }
+    ~Worker() override { waitForThreadToExit (-1); }
+    void run() override { job(); }
+    std::function<void()> job;
+};
+}
+
+bool TrackMode::Settings::operator== (const Settings& o) const
+{
+    if (enabled != o.enabled || minor != o.minor || key != o.key || hardness != o.hardness || variation != o.variation)
+        return false;
+    for (size_t v = 0; v < voices.size(); ++v)
+        if (voices[v].mode != o.voices[v].mode || voices[v].semitones != o.voices[v].semitones || voices[v].degrees != o.voices[v].degrees)
+            return false;
+    return true;
+}
+
+TrackMode::TrackMode (std::function<Settings()> reader) : juce::Thread ("VocalChief pista"), read (std::move (reader)) {}
+
+TrackMode::~TrackMode()
+{
+    cancel = true;
+    signalThreadShouldExit();
+    notify();
+    stopThread (-1);
+}
+
+//==============================================================================
+void TrackMode::prepare (double sampleRate)
+{
+    if (std::abs (rate.exchange (sampleRate) - sampleRate) > 0.5)
+        stopCapture(); // una captura no puede mezclar frecuencias
+    expected = -1;
+    if (! isThreadRunning())
+        startThread (Priority::low);
+}
+
+void TrackMode::arm()
+{
+    auto c = std::make_unique<Capture>();
+    c->rate = rate.load();
+    c->data.assign ((size_t) (maxSeconds * c->rate), 0.0f);
+    trouble = 0;
+    {
+        const juce::SpinLock::ScopedLockType sl (captureLock);
+        std::swap (capture, c);
+        armed = true;
+        writing = false;
+    }
+}
+
+void TrackMode::stopCapture()
+{
+    std::unique_ptr<Capture> unused;
+    {
+        const juce::SpinLock::ScopedLockType sl (captureLock);
+        if (capture != nullptr && capture->written > 0) capture->done = true;
+        else std::swap (unused, capture);
+        armed = writing = false;
+    }
+    notify();
+}
+
+void TrackMode::loadFile (const juce::File& f, double startSeconds)
+{
+    {
+        const juce::ScopedLock sl (inputLock);
+        fileToLoad = f;
+        startWanted = std::max (0.0, startSeconds);
+        ++pending;
+    }
+    trouble = 0;
+    notify();
+}
+
+void TrackMode::setStart (double seconds)
+{
+    {
+        const juce::ScopedLock sl (inputLock);
+        startWanted = std::max (0.0, seconds);
+        ++pending;
+    }
+    notify();
+}
+
+void TrackMode::clear()
+{
+    stopCapture();
+    {
+        const juce::ScopedLock sl (inputLock);
+        clearRequested = true;
+        ++pending;
+    }
+    trouble = 0;
+    cancel = true;
+    notify();
+}
+
+void TrackMode::save (juce::MemoryBlock& dest) const
+{
+    const juce::ScopedLock sl (inputLock);
+    // Un proyecto recién abierto puede guardarse antes de que el hilo haya leído su voz: se devuelve tal cual llegó.
+    if (blobToLoad != nullptr)
+    {
+        dest.append (blobToLoad->getData(), blobToLoad->getSize());
+        return;
+    }
+    if (savedAudio == nullptr || clearRequested)
+        return;
+    dest.append (blobTag, sizeof blobTag);
+    dest.append (&savedStart, sizeof savedStart);
+    dest.append (savedAudio->getData(), savedAudio->getSize());
+}
+
+void TrackMode::restore (const void* data, size_t size)
+{
+    const juce::ScopedLock sl (inputLock);
+    const bool valid = size > sizeof blobTag + sizeof (BlobHeader) && std::memcmp (data, blobTag, sizeof blobTag) == 0;
+    if (valid && blobToLoad == nullptr && savedAudio != nullptr && ! clearRequested)
+    {
+        // Deshacer en el host devuelve a menudo la misma voz: no se vuelve a calcular.
+        const auto* audio = static_cast<const char*> (data) + sizeof blobTag + sizeof (double);
+        const size_t bytes = size - sizeof blobTag - sizeof (double);
+        if (bytes >= savedAudio->getSize() && std::memcmp (audio, savedAudio->getData(), savedAudio->getSize()) == 0)
+        {
+            std::memcpy (&startWanted, static_cast<const char*> (data) + sizeof blobTag, sizeof startWanted);
+            ++pending;
+            return;
+        }
+    }
+    if (valid)
+    {
+        blobToLoad = std::make_unique<juce::MemoryBlock> (data, size);
+        clearRequested = false;
+        ++pending;
+    }
+    else if (savedAudio != nullptr || blobToLoad != nullptr)
+    {
+        blobToLoad.reset();
+        clearRequested = true;
+        ++pending;
+    }
+    notify();
+}
+
+TrackMode::Status TrackMode::status() const noexcept
+{
+    if (writing.load()) return Status::Capturing;
+    if (armed.load())   return Status::Armed;
+    return (Status) stage.load();
+}
+
+std::shared_ptr<const TrackMode::Overview> TrackMode::overview() const
+{
+    const juce::ScopedLock sl (inputLock);
+    return view;
+}
+
+//==============================================================================
+void TrackMode::run()
+{
+    Settings seen;
+    while (! threadShouldExit())
+    {
+        cancel = false;
+        if (threadShouldExit())
+            break;
+        const int asked = pending.load();
+        const bool worked = takeInput();
+        if (asked > 0 && ! cancel.load())
+            pending -= asked;
+
+        const auto s = read();
+        const auto* now = current.load();
+        const bool stale = s.enabled && hasSource.load()
+                        && (now == nullptr || ! (now->settings == s) || renderedRate != rate.load() || renderedStart != start);
+        if (stale) stage = (int) Status::Rendering;
+        // Mientras se mueve un control se espera a que pare; lo recién capturado se calcula ya.
+        if (stale && (worked || seen == s))
+            renderVoices (s);
+        else if (hasSource.load() && ! stale)
+            stage = (int) Status::Ready;
+        seen = s;
+
+        // Lo que el audio ya no usa se libera aquí.
+        const auto* cur = current.load();
+        const auto* used = inUse.load();
+        std::erase_if (kept, [&] (auto& r) { return r.get() != cur && r.get() != used; });
+        if (pending.load() == 0)
+            wait (s.enabled ? 40 : 100);
+    }
+}
+
+/** Atiende lo pedido: quitar, abrir proyecto o archivo, captura terminada y cambio de sitio. */
+bool TrackMode::takeInput()
+{
+    std::unique_ptr<Capture> taken;
+    {
+        const juce::SpinLock::ScopedLockType sl (captureLock);
+        if (capture != nullptr && capture->done)
+        {
+            stage = (int) Status::Loading; // antes de soltarla: así nadie cree que ya está todo listo
+            std::swap (taken, capture);
+        }
+    }
+    std::unique_ptr<juce::MemoryBlock> blob;
+    juce::File file;
+    double wanted;
+    bool remove;
+    {
+        const juce::ScopedLock sl (inputLock);
+        if (blobToLoad != nullptr) blob = std::make_unique<juce::MemoryBlock> (*blobToLoad);
+        std::swap (file, fileToLoad);
+        wanted = std::exchange (startWanted, -1.0);
+        remove = clearRequested;
+    }
+
+    if (remove)
+    {
+        source = {};
+        notes.clear();
+        hasSource = false;
+        publish (nullptr);
+        stage = (int) Status::Empty;
+        const juce::ScopedLock sl (inputLock);
+        savedAudio.reset();
+        view.reset();
+        clearRequested = false;
+        changed = true;
+    }
+    if (blob != nullptr)
+    {
+        stage = (int) Status::Loading;
+        BlobHeader h;
+        std::memcpy (&h, static_cast<const char*> (blob->getData()) + sizeof blobTag, sizeof h);
+        const size_t offset = sizeof blobTag + sizeof h;
+        Source s;
+        if (h.bytes > 0 && (juce::uint64) h.bytes <= blob->getSize() - offset && std::isfinite (h.scale) && std::isfinite (h.start))
+        {
+            juce::FlacAudioFormat flac;
+            std::unique_ptr<juce::AudioFormatReader> r (flac.createReaderFor (
+                new juce::MemoryInputStream (static_cast<const char*> (blob->getData()) + offset, (size_t) h.bytes, false), true));
+            if (r != nullptr && r->numChannels == 1 && r->lengthInSamples > 0 && r->sampleRate >= 8000.0 && (double) r->lengthInSamples <= 1.01 * maxSeconds * r->sampleRate)
+            {
+                s.rate = r->sampleRate;
+                juce::AudioBuffer<float> b (1, (int) r->lengthInSamples);
+                r->read (&b, 0, b.getNumSamples(), 0, true, false);
+                b.applyGain ((float) h.scale);
+                s.x.assign (b.getReadPointer (0), b.getReadPointer (0) + b.getNumSamples());
+            }
+        }
+        const bool ok = ! s.x.empty();
+        {
+            const juce::ScopedLock sl (inputLock);
+            if (ok)
+                savedAudio = std::make_shared<juce::MemoryBlock> (static_cast<const char*> (blob->getData()) + sizeof blobTag + sizeof (double),
+                                                                  sizeof h - sizeof (double) + (size_t) h.bytes);
+            blobToLoad.reset();
+        }
+        if (ok) useSource (std::move (s), h.start, false);
+        else { trouble = (int) Problem::BadFile; stage = (int) (hasSource.load() ? Status::Ready : Status::Empty); }
+        return true;
+    }
+    if (file != juce::File())
+    {
+        stage = (int) Status::Loading;
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (file));
+        Source s;
+        if (r == nullptr || r->lengthInSamples <= 0 || r->numChannels == 0 || r->sampleRate < 8000.0) trouble = (int) Problem::BadFile;
+        else if ((double) r->lengthInSamples > maxSeconds * r->sampleRate) trouble = (int) Problem::TooLong;
+        else
+        {
+            juce::AudioBuffer<float> b ((int) std::min (2u, r->numChannels), (int) r->lengthInSamples);
+            r->read (&b, 0, b.getNumSamples(), 0, true, true);
+            if (b.getNumChannels() == 2)
+            {
+                b.addFrom (0, 0, b, 1, 0, b.getNumSamples());
+                b.applyGain (0, 0, b.getNumSamples(), 0.5f);
+            }
+            s.rate = r->sampleRate;
+            s.x.assign (b.getReadPointer (0), b.getReadPointer (0) + b.getNumSamples());
+            if (peakOf (s.x) < 0.001f) { trouble = (int) Problem::Silence; s.x.clear(); }
+        }
+        if (s.x.empty()) { stage = (int) (hasSource.load() ? Status::Ready : Status::Empty); return false; }
+        useSource (std::move (s), std::max (0.0, wanted), true);
+        return true;
+    }
+    if (taken != nullptr)
+    {
+        taken->data.resize ((size_t) taken->written);
+        if (taken->written < (int) (0.2 * taken->rate) || peakOf (taken->data) < 0.001f)
+        {
+            trouble = (int) Problem::Silence;
+            stage = (int) (hasSource.load() ? Status::Ready : Status::Empty);
+            return false;
+        }
+        useSource ({ std::move (taken->data), taken->rate }, (double) taken->start / taken->rate, true);
+        return true;
+    }
+    if (wanted >= 0.0 && hasSource.load())
+    {
+        start = wanted;
+        const juce::ScopedLock sl (inputLock);
+        savedStart = start;
+        if (view != nullptr)
+        {
+            auto o = std::make_shared<Overview> (*view);
+            o->start = start;
+            view = o;
+        }
+        changed = true;
+        return true;
+    }
+    return false;
+}
+
+void TrackMode::useSource (Source&& s, double at, bool isNew)
+{
+    source = std::move (s);
+    start = at;
+    auto o = std::make_shared<Overview>();
+    o->start = at;
+    o->seconds = (double) source.x.size() / source.rate;
+    o->peaks.assign (400, 0.0f);
+    for (size_t i = 0; i < source.x.size(); ++i)
+    {
+        auto& p = o->peaks[i * o->peaks.size() / source.x.size()];
+        p = std::max (p, std::abs (source.x[i]));
+    }
+    if (isNew)
+    {
+        // FLAC de 24 bits: sin pérdidas audibles y bastante menos espacio en el proyecto.
+        const float peak = std::max (1.0f, peakOf (source.x) * 1.0001f);
+        std::vector<float> scaled (source.x);
+        juce::FloatVectorOperations::multiply (scaled.data(), 1.0f / peak, (int) scaled.size());
+        juce::MemoryBlock audio;
+        {
+            juce::FlacAudioFormat flac;
+            std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::MemoryOutputStream> (audio, false);
+            const auto options = juce::AudioFormatWriterOptions().withSampleRate (source.rate).withNumChannels (1).withBitsPerSample (24);
+            if (auto w = flac.createWriterFor (os, options))
+            {
+                const float* ch[1] = { scaled.data() };
+                w->writeFromFloatArrays (ch, 1, (int) scaled.size());
+            }
+        }
+        auto block = std::make_shared<juce::MemoryBlock>();
+        const double scale = peak;
+        const auto bytes = (juce::int64) audio.getSize();
+        block->append (&scale, sizeof scale);
+        block->append (&bytes, sizeof bytes);
+        block->append (audio.getData(), audio.getSize());
+        const juce::ScopedLock sl (inputLock);
+        savedAudio = block;
+        changed = true;
+    }
+    {
+        const juce::ScopedLock sl (inputLock);
+        savedStart = at;
+        view = o;
+    }
+    publish (nullptr);
+    analyseSource();
+    if (! cancel.load())
+    {
+        auto done = std::make_shared<Overview> (*o);
+        done->notes = (int) notes.size();
+        const juce::ScopedLock sl (inputLock);
+        view = done;
+    }
+}
+
+void TrackMode::analyseSource()
+{
+    stage = (int) Status::Analysing;
+    differs = false;
+    contour = track::analyse (source.x, source.rate, Register::Grave, 0.00316f, &cancel);
+    if (const auto reg = track::registerFor (contour); reg != Register::Grave)
+        contour = track::analyse (source.x, source.rate, reg, 0.00316f, &cancel);
+    notes = track::segment (contour);
+    hasSource = true;
+}
+
+void TrackMode::renderVoices (const Settings& s)
+{
+    stage = (int) Status::Rendering;
+    const double to = rate.load();
+    const auto* old = current.load();
+    const bool sameSource = old != nullptr && renderedRate == to;
+    const auto scale = s.minor ? harmony::Scale::naturalMinor (s.key) : harmony::Scale::major (s.key);
+    auto next = std::make_unique<Rendered>();
+    next->settings = s;
+    next->start = std::llround (start * to);
+    next->reference = sameSource ? old->reference : std::make_shared<const std::vector<float>> (resampled (source.x, source.rate, to));
+
+    auto target = [&] (size_t v, int midi) {
+        const auto& u = s.voices[v];
+        return u.mode == VoiceMode::Fixed ? midi + u.semitones : harmony::diatonic (midi, u.degrees, scale);
+    };
+    auto sings = [&] (size_t v) { return s.voices[v].mode == VoiceMode::Fixed || s.voices[v].mode == VoiceMode::Diatonic; };
+    for (const auto& n : notes)
+    {
+        Span span { next->start + std::llround (n.first * contour.hop * to), next->start + std::llround ((n.last + 1) * contour.hop * to), n.midi, {} };
+        for (size_t v = 0; v < (size_t) numVoices; ++v) span.note[v] = sings (v) ? target (v, n.midi) : -1;
+        next->spans.push_back (span);
+    }
+
+    std::atomic<int> left { 0 };
+    std::vector<std::unique_ptr<Worker>> workers;
+    for (size_t v = 0; v < (size_t) numVoices; ++v)
+    {
+        if (! sings (v))
+            continue;
+        if (sameSource)
+        {
+            const auto& a = s.voices[v];
+            const auto& b = old->settings.voices[v];
+            const bool sameKey = a.mode == VoiceMode::Fixed || (s.key == old->settings.key && s.minor == old->settings.minor);
+            if (sameKey && a.mode == b.mode && a.semitones == b.semitones && a.degrees == b.degrees && s.hardness == old->settings.hardness
+                && s.variation == old->settings.variation && old->voice[v] != nullptr)
+            {
+                next->voice[v] = old->voice[v];
+                continue;
+            }
+        }
+        ++left;
+        workers.push_back (std::make_unique<Worker> ([&, v] {
+            const auto curve = track::shiftCurve (contour, notes, [&] (const track::Note& n) { return (float) target (v, n.midi); },
+                                                  1.0f - s.hardness, 0.5f + 0.5f * s.hardness);
+            double mean = 0.0, length = 1e-9;
+            for (const auto& n : notes)
+            {
+                mean += (target (v, n.midi) - n.midi) * (double) (n.last - n.first + 1);
+                length += n.last - n.first + 1;
+            }
+            static constexpr float timbres[numVoices] = { 1.04f, 0.96f, 0.95f, 1.03f };
+            track::RenderOptions o;
+            o.method = mean / length <= -9.5 ? track::Method::Psola : track::Method::Hq; // D-080
+            o.human = s.variation;
+            o.timbre = 1.0f + s.variation * (timbres[v] - 1.0f);
+            o.seed = 7u + (unsigned) v;
+            o.cancel = &cancel;
+            auto y = track::render (source.x, source.rate, contour, curve, o);
+            if (! cancel.load())
+                next->voice[v] = std::make_shared<const std::vector<float>> (resampled (y, source.rate, to));
+            --left;
+        }));
+    }
+    // Si algo cambia a mitad, el cálculo ya no sirve: se abandona y se vuelve a empezar.
+    while (left.load() > 0)
+    {
+        if (threadShouldExit() || pending.load() > 0 || ! (read() == s) || rate.load() != to)
+            cancel = true;
+        sleep (10);
+    }
+    workers.clear();
+    if (cancel.load())
+        return;
+    renderedRate = to;
+    renderedStart = start;
+    publish (std::move (next));
+    stage = (int) Status::Ready;
+}
+
+void TrackMode::publish (std::unique_ptr<Rendered> r)
+{
+    auto* p = r.get();
+    if (r != nullptr)
+        kept.push_back (std::move (r));
+    current = p;
+}
+
+const TrackMode::Rendered* TrackMode::acquire() noexcept
+{
+    // Puntero de riesgo: se anuncia antes de usarlo y se comprueba que sigue siendo el actual.
+    for (;;)
+    {
+        auto* p = current.load();
+        inUse = p;
+        if (current.load() == p)
+            return p;
+    }
+}
+
+bool TrackMode::upToDate() const
+{
+    if (pending.load() > 0)
+        return false;
+    {
+        const juce::SpinLock::ScopedTryLockType sl (captureLock);
+        if (! sl.isLocked() || (capture != nullptr && capture->done))
+            return false;
+    }
+    const auto st = (Status) stage.load();
+    if (st == Status::Empty)
+        return true;
+    return st == Status::Ready && current.load() != nullptr;
+}
+
+bool TrackMode::waitUntilReady (int milliseconds) const
+{
+    const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) milliseconds;
+    // Dos lecturas separadas: un cambio de ajustes tarda una vuelta del hilo en notarse.
+    for (int good = 0; juce::Time::getMillisecondCounter() < end;)
+    {
+        good = upToDate() ? good + 1 : 0;
+        if (good >= 35)
+            return true;
+        juce::Thread::sleep (5);
+    }
+    return false;
+}
+
+//==============================================================================
+bool TrackMode::process (const float* mono, float* const* out, int n, Position p, bool nonRealtime) noexcept
+{
+    // Al exportar no hay prisa: se espera una vez a que las voces estén calculadas, para no exportar silencio.
+    if (! nonRealtime) waited = false;
+    else if (! waited)
+    {
+        waitUntilReady (120000);
+        waited = true;
+    }
+
+    bool jump = p.playing != wasPlaying;
+    if (p.playing && expected >= 0 && std::abs (p.sample - expected) <= 64)
+        p.sample = expected; // el host redondea la posición: se sigue la cuenta propia
+    else if (p.playing)
+        jump = true;
+    wasPlaying = p.playing;
+    expected = p.playing ? p.sample + n : -1;
+
+    if (armed.load())
+    {
+        const juce::SpinLock::ScopedTryLockType sl (captureLock);
+        if (sl.isLocked() && capture != nullptr && ! capture->done)
+        {
+            auto& c = *capture;
+            if (c.written == 0 && p.playing)
+            {
+                c.start = p.sample;
+                writing = true;
+            }
+            if (writing.load())
+            {
+                const int room = (int) c.data.size() - c.written;
+                // Parada, bucle o memoria llena: la captura termina con lo que hay.
+                if (! p.playing || p.sample != c.start + c.written || room <= 0)
+                {
+                    c.done = true;
+                    armed = writing = false;
+                }
+                else
+                {
+                    const int m = std::min (n, room);
+                    std::copy (mono, mono + m, c.data.begin() + c.written);
+                    c.written += m;
+                }
+            }
+        }
+    }
+
+    const auto* r = acquire();
+    jump = jump || r != last;
+    last = r;
+    nowLead = -1;
+    nowVoice.fill (-1);
+    const bool sound = r != nullptr && p.playing && r->reference != nullptr;
+    const long long from = sound ? p.sample - r->start : 0;
+    for (int v = 0; v < numVoices; ++v)
+    {
+        const auto* y = sound ? r->voice[(size_t) v].get() : nullptr;
+        for (int i = 0; i < n; ++i)
+        {
+            const long long k = from + i;
+            out[v][i] = y != nullptr && k >= 0 && k < (long long) y->size() ? (*y)[(size_t) k] : 0.0f;
+        }
+    }
+    if (! sound)
+        return jump;
+
+    const auto it = std::upper_bound (r->spans.begin(), r->spans.end(), p.sample, [] (long long s, const Span& a) { return s < a.from; });
+    if (it != r->spans.begin() && p.sample < std::prev (it)->to)
+    {
+        nowLead = std::prev (it)->lead;
+        nowVoice = std::prev (it)->note;
+    }
+
+    // ¿Sigue siendo la misma voz? Parecido entre lo que llega y lo capturado, cada medio segundo.
+    if (jump) { xx = yy = xy = 0.0; counted = 0; }
+    const auto& ref = *r->reference;
+    for (int i = 0; i < n; ++i)
+    {
+        const long long k = from + i;
+        const double a = mono[i], b = k >= 0 && k < (long long) ref.size() ? ref[(size_t) k] : 0.0f;
+        xx += a * a;
+        yy += b * b;
+        xy += a * b;
+    }
+    if ((counted += n) >= (int) (0.5 * rate.load()))
+    {
+        const double loud = 1.0e-5 * counted; // −50 dBFS
+        if (xx > loud)
+        {
+            const double like = xy / std::sqrt (xx * yy + 1.0e-20);
+            wrong = like < 0.5 ? wrong + 1 : 0;
+            if (wrong >= 2) differs = true;
+            else if (like > 0.8) differs = false;
+        }
+        xx = yy = xy = 0.0;
+        counted = 0;
+    }
+    return jump;
+}
+}
