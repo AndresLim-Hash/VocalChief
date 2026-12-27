@@ -1,6 +1,6 @@
 # PoC-10: modo Pista (retocar una voz grabada para que cante la armonía)
 
-Fecha: 27-12-2026. Estado: medida y escucha hechas; **plan aprobado el 27-12-2026**, P1 en marcha. Nada de esto está en el plugin.
+Fecha: 27-12-2026. Estado: medida y escucha hechas; **plan aprobado el 27-12-2026**, P1 cumplido, P2 pendiente de visto bueno. Nada de esto está en el plugin.
 
 ## Qué pide el usuario
 Duplicar la pista de la lead, poner VocalChief en el duplicado y que esa misma voz, con su timbre y sus matices, cante otras notas: como Melodyne o Autotune, pero hacia una armonía.
@@ -75,7 +75,7 @@ Una etapa propia, por bloques. Cada bloque termina con algo que el usuario puede
 
 **LIVE:** la Etapa 5 queda como está (0.5.2, sin instalar) hasta que el usuario la pruebe.
 
-## P1. Sonido (en marcha, 27-12-2026)
+## P1. Sonido (criterio cumplido, 27-12-2026)
 **Qué distingue a las voces en «Casi».** Medido en los mismos 8 s de la escucha:
 - La altura se detecta bien en las dos agudas: se pierde en el 0,5 % de la zona sonora. No era la causa.
 - PSOLA y LIVE perdían de 2,0 a 2,6 dB entre 1 y 2 kHz en las dos agudas; el HQ, unos 2,5 dB por encima de 6 kHz (mediana por trama).
@@ -96,9 +96,22 @@ Una etapa propia, por bloques. Cada bloque termina con algo que el usuario puede
 
 (1200 = no se reconoce la altura.) Cálculo: de 13 a 32 s de voz en 0,6–2,2 s, con seis pistas a la vez. VcHostTests: 76 de 76, siete de ellas del modo Pista.
 
-**Escucha a ciegas, pendiente:** `poc_audio/ESCUCHAR_P11.html`, 14 filas: 3.ª arriba sola (PSOLA de antes, PSOLA y HQ nuevos) y con la lead (PSOLA, HQ y HQ con variación propia) en la media 2, las dos agudas y una aguda nueva (`vocadito_2`); y 5.ª, 6.ª y 8.ª arriba, 3.ª, 4.ª y 8.ª abajo con la lead.
+**Escucha a ciegas (27-12-2026):** `poc_audio/ESCUCHAR_P11.html`, 14 filas: 3.ª arriba sola (PSOLA de antes, PSOLA y HQ nuevos) y con la lead (PSOLA, HQ y HQ con variación propia) en la media 2, las dos agudas y una aguda nueva (`vocadito_2`); y 5.ª, 6.ª y 8.ª arriba, 3.ª, 4.ª y 8.ª abajo con la lead.
 
-**A vigilar:** en la aguda nueva, la zona de 2,5 kHz sube 5–6 dB con todos los métodos, también el de antes; puede sonar estridente.
+**Resultado: «Sí» en las 14 filas.**
+
+| Parte | Elegidas |
+|---|---|
+| Sola, 3.ª arriba | HQ 2 (media 2, aguda 3), PSOLA nuevo 1 (aguda 1), PSOLA de antes 1 (aguda 2) |
+| Con la lead, 3.ª arriba | Iguales 3, HQ 1 (aguda 3) |
+| Otros intervalos, con la lead | Iguales 5, PSOLA 1 (aguda 2, 8.ª abajo) |
+
+- Con la lead, en 8 de 10 filas no se distinguen los métodos. **Método propuesto (D-080):** HQ, y PSOLA cerca de la 8.ª abajo, igual que en STUDIO (D-074).
+- La variación propia no gana ninguna fila: queda como opción, apagada por defecto. Con varias armonías a la vez no se ha probado.
+- Las voces en «Casi» pasan a «Sí», pero en la aguda 2 sola se eligió la versión de antes: el cambio de nota no se debe solo a los arreglos.
+- Un solo oyente, siete voces de Vocadito y, en los otros intervalos, una voz por intervalo.
+
+**A vigilar:** en la aguda nueva, la zona de 2,5 kHz sube 5–6 dB con todos los métodos, también el de antes; el usuario no la ha señalado como estridente.
 
 ## Sin probar todavía
 Captura desde el DAW, arrastrar audio, editor de notas, mover tiempos, varias voces a la vez y la voz del propio usuario.
