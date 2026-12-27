@@ -968,13 +968,13 @@ void runTrioLab (std::vector<Track> tracks)
 
 //==============================================================================
 // KI-018, «robótico o metálico»: ¿se vuelve periódico el ruido de la voz (aire, roce) al transponer?
-struct Biquad
+struct BenchPass
 {
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
-    static Biquad pass (double sr, double fc, bool high)
+    static BenchPass pass (double sr, double fc, bool high)
     {
         const double w = twoPi * fc / sr, c = std::cos (w), al = std::sin (w) * 0.70710678, a0 = 1.0 + al;
-        Biquad q;
+        BenchPass q;
         q.b0 = q.b2 = (high ? 1.0 + c : 1.0 - c) * 0.5 / a0;
         q.b1 = (high ? -(1.0 + c) : 1.0 - c) / a0;
         q.a1 = -2.0 * c / a0;
@@ -993,7 +993,7 @@ struct Biquad
 /** Linkwitz-Riley de 4º orden: dos Butterworth en serie. La suma de grave y agudo es plana. */
 std::vector<float> lr4 (const std::vector<float>& x, double sr, double fc, bool high)
 {
-    auto a = Biquad::pass (sr, fc, high), b = a;
+    auto a = BenchPass::pass (sr, fc, high), b = a;
     std::vector<float> y (x.size());
     for (size_t i = 0; i < x.size(); ++i) y[i] = b (a (x[i]));
     return y;
@@ -1319,7 +1319,7 @@ void runHumanListen (std::vector<Track>& tracks, const std::string& label, const
         picks.push_back (part[1]);
     }
     const char* tag[6] = { "grave1", "grave2", "media1", "media2", "aguda1", "aguda2" };
-    const char* names[3] = { "live", "melismas", "natural" };
+    const char* names[3] = { "melismas", "clara", "claranatural" };
     const float pans[4] = { -0.5f, 0.5f, -0.2f, 0.2f }, timbre[4] = { 1.05f, 0.95f, 0.94f, 1.04f };
     const int degrees[4] = { 4, 2, -3, -7 };
     auto energy = [] (const std::vector<float>& y) { double e = 1e-9; for (float s : y) e += (double) s * s; return e; };
@@ -1331,18 +1331,19 @@ void runHumanListen (std::vector<Track>& tracks, const std::string& label, const
         tr.x.resize (from + len);
         tr.x.resize (from + len + (size_t) (0.2 * tr.sr), 0.0f);
         const std::vector<float> dry (tr.x.begin() + (long) from, tr.x.begin() + (long) (from + len));
-        const std::string base = audioDir + "/E5D_" + label + "_" + tag[p];
+        const std::string base = audioDir + "/E5E_" + label + "_" + tag[p];
         std::vector<std::vector<float>> solo (3), mix (3);
         double worstMs = 0.0;
         for (int c = 0; c < 3; ++c)
         {
-            const bool full = c == 2, human = c == 2;
+            const bool full = c > 0, human = c == 2;
             vc::LiveEngine e;
             e.prepare (tr.sr, tr.reg, human ? (int) std::ceil (0.001 * tr.sr) : 0);
             e.setGate (0.00316f);
             e.setScale (key);
-            e.setFollowRuns (c > 0);
-            e.setUnvoicedGain (full ? 1.0f : 0.25f);
+            e.setFollowRuns (true);
+            e.setClarity (c > 0);
+            e.setUnvoicedGain (full ? 0.7f : 0.25f);
             for (int v = 0; v < 4; ++v)
             {
                 e.setVoice (v, { vc::VoiceMode::Diatonic, 0, degrees[v] });

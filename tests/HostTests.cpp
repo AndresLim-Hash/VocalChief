@@ -494,6 +494,59 @@ void testBypass()
     check (diff == 0.0f && aux == 0.0f, "En bypass sale la lead original y H1-H4 callan");
 }
 
+/** Motor con seguimiento de melismas y claridad, que el plugin aún no activa (KI-018). */
+void testRunsAndClarity()
+{
+    // Un segundo de escala Do-Re-Mi-Fa-Sol en notas de 100 ms, medio de La y uno de ruido de fondo a -50 dBFS.
+    const int scale[] = { 60, 62, 64, 65, 67, 65, 64, 62, 60, 62 };
+    std::vector<float> in ((size_t) (2.5 * sr));
+    juce::Random random (5);
+    double phase = 0.0, midi = 60.0;
+    for (size_t i = 0; i < in.size(); ++i)
+    {
+        const double t = (double) i / sr, goal = t < 1.0 ? scale[(int) (t * 10.0)] : 69.0;
+        midi += (goal - midi) * (1.0 - std::exp (-1.0 / (0.008 * sr)));
+        phase += 440.0 * std::pow (2.0, (midi - 69.0) / 12.0) / sr;
+        double y = 0.0;
+        for (int h = 1; h <= 8; ++h) y += std::sin (juce::MathConstants<double>::twoPi * phase * h) / h;
+        in[i] = (float) ((t < 1.5 ? 0.2 * y : 0.0)) + 0.0055f * (random.nextFloat() * 2.0f - 1.0f);
+    }
+    auto render = [&] (bool on, int size, float& worstJump) {
+        vc::LiveEngine e;
+        e.prepare (sr, vc::Register::Media);
+        e.setScale (vc::harmony::Scale::major (0));
+        e.setFollowRuns (on);
+        e.setClarity (on);
+        for (int v = 0; v < 4; ++v) e.setVoice (v, { vc::VoiceMode::Diatonic, 0, v < 2 ? 2 + 2 * v : -v });
+        std::vector<std::vector<float>> out (4, std::vector<float> (in.size()));
+        float last = 0.0f;
+        worstJump = 0.0f;
+        for (size_t pos = 0; pos < in.size(); pos += (size_t) size)
+        {
+            float* o[4] = { out[0].data() + pos, out[1].data() + pos, out[2].data() + pos, out[3].data() + pos };
+            e.process (in.data() + pos, o, (int) std::min ((size_t) size, in.size() - pos));
+            if (pos > (size_t) (0.2 * sr) && pos < (size_t) sr) worstJump = std::max (worstJump, std::abs (e.voiceShift (0) - last));
+            last = e.voiceShift (0);
+        }
+        return out;
+    };
+    float jumpA = 0.0f, jumpB = 0.0f, unused = 0.0f;
+    const auto off = render (false, 120, jumpA), a = render (true, 120, jumpB), b = render (true, 977, unused);
+    check (a == b, "Melismas y claridad: el resultado no depende del tama\u00f1o de bloque"_u);
+    bool finite = true;
+    for (auto& v : a) for (float s : v) finite = finite && std::isfinite (s) && std::abs (s) < 2.0f;
+    check (finite, "Melismas y claridad: salida acotada");
+    check (jumpB > 0.0f && jumpB <= jumpA, "Melismas: el intervalo no cambia m\u00e1s bruscamente que sin seguimiento ("_u + juce::String (jumpB, 3) + " / " + juce::String (jumpA, 3) + " st)");
+    double noise = 1.0e-12, ref = 1.0e-12;
+    for (size_t i = (size_t) (2.0 * sr); i < in.size(); ++i)
+    {
+        noise += a[0][i] * a[0][i];
+        ref += in[i] * in[i];
+    }
+    const double dB = 10.0 * std::log10 (noise / ref);
+    check (dB < -30.0, "Claridad: en las pausas la armon\u00eda no repite el ruido de fondo ("_u + juce::String (dB, 1) + " dB)");
+}
+
 void testChunking()
 {
     std::mt19937 rng (7);
@@ -661,7 +714,7 @@ int main (int argc, char** argv)
     }
     std::printf ("VcHostTests: Etapa 5, modo LIVE\n\n");
     for (auto* test : { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems,
-                        testClicks, testBypass, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
+                        testClicks, testBypass, testRunsAndClarity, testChunking, testRates, testCpu, testNoAllocations, testState, testOddBlocks })
         test();
     std::printf ("\n%d correctas, %d fallos\n", passes, failures);
     return failures == 0 ? 0 : 1;

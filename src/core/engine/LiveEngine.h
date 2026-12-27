@@ -50,7 +50,10 @@ public:
         shifter.prepare (sampleRate, reg, PsolaShifter::MarkChoice::Nearest, PitchMethod::Voted, lookahead);
         sr = sampleRate;
         notes.prepare (sr / shifter.pitch().hopSize());
+        framesPerBlock = std::max (1, (int) (sr / shifter.pitch().hopSize()));
         envStep = (float) (1.0 / (0.010 * sr));
+        gateOpen = (float) (1.0 - std::exp (-1.0 / (0.002 * sr)));
+        gateClose = (float) (1.0 - std::exp (-1.0 / (0.020 * sr)));
         reset();
     }
 
@@ -60,6 +63,9 @@ public:
         notes.reset();
         lead = -1;
         follow = 0.0f;
+        gateGain = gateGoal = 0.0f;
+        floorBlocks.fill (highestFloor); // baja a su sitio en la primera pausa
+        floorFrames = 0;
         leadState = LeadState::Silence;
         for (auto& v : voices)
         {
@@ -90,6 +96,13 @@ public:
         float glideMs = 30.0f;
     };
     void setRunParams (const RunParams& p) noexcept { run = p; }
+    /** Claridad: ver PsolaShifter::setClarity. Además cierra las armonías cuando la lead baja de la puerta, para no multiplicar
+        por cuatro el ruido de fondo. */
+    void setClarity (bool on) noexcept
+    {
+        clarity = on;
+        shifter.setClarity (on);
+    }
     /** Desafinación propia de la voz, en semitonos, encima de su nota; y su timbre (ver PsolaShifter::setTimbre). */
     void setDetune (int v, float semitones) noexcept { detune[(size_t) v] = semitones; }
     void setTimbre (int v, float formantScale) noexcept { shifter.setTimbre (v, formantScale); }
@@ -122,6 +135,8 @@ public:
             shifter.process (in + i, o, n);
             for (int v = 0; v < numVoices; ++v)
                 applyEnvelope (voices[(size_t) v], o[v], n);
+            if (clarity)
+                applyGate (o, n);
             if (n == left)
                 onFrame();
             i += n;
@@ -134,6 +149,8 @@ public:
     const PitchFrame& pitch() const noexcept { return shifter.pitch().frame(); }
     /** Transposición actual de la voz v en semitonos, con el glide aplicado. */
     float voiceShift (int v) const noexcept { return voices[(size_t) v].current; }
+    /** Apertura de la puerta de las armonías (0-1), con claridad activada. */
+    float harmonyGate() const noexcept { return gateGain; }
     /** Nota que canta la voz v (-1 = callada). */
     int voiceNote (int v) const noexcept
     {
@@ -168,9 +185,34 @@ private:
         }
     }
 
+    void applyGate (float* const* o, int n) noexcept
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            gateGain += (gateGoal - gateGain) * (gateGoal > gateGain ? gateOpen : gateClose);
+            for (int v = 0; v < numVoices; ++v)
+                o[v][i] *= gateGain;
+        }
+    }
+
     void onFrame() noexcept
     {
         const auto& f = shifter.pitch().frame();
+        // Ruido de fondo: el nivel más bajo de los últimos 3-4 s sin altura, sin contar el silencio digital. La puerta se abre 14 dB por encima de él,
+        // nunca por debajo de la del usuario ni por encima de -28 dBFS, y está cerrada del todo 6 dB antes.
+        if (! f.voiced && f.rms > 1.0e-4f)
+        {
+            floorBlocks[0] = std::min (floorBlocks[0], f.rms);
+            if (++floorFrames >= framesPerBlock)
+            {
+                floorFrames = 0;
+                std::rotate (floorBlocks.begin(), floorBlocks.end() - 1, floorBlocks.end());
+                floorBlocks[0] = highestFloor;
+            }
+        }
+        const float noiseFloor = *std::min_element (floorBlocks.begin(), floorBlocks.end());
+        const float threshold = std::max (gate, 5.0f * noiseFloor);
+        gateGoal = f.voiced ? 1.0f : std::clamp (1.0f + 20.0f * std::log10 (std::max (f.rms, 1.0e-7f) / std::max (threshold, 1.0e-6f)) / 6.0f, 0.0f, 1.0f);
         notes.push (f);
         if (f.voiced && f.f0 > 0.0f)
         {
@@ -258,6 +300,10 @@ private:
     LeadState leadState = LeadState::Silence;
     RunParams run;
     float leadPitch = 60.0f, follow = 0.0f;
-    bool retarget = false, followRuns = false;
+    static constexpr float highestFloor = 0.00794f; // -42 dBFS
+    std::array<float, 4> floorBlocks {};
+    int floorFrames = 0, framesPerBlock = 400;
+    float gateGain = 0.0f, gateGoal = 0.0f, gateOpen = 0.01f, gateClose = 0.001f;
+    bool retarget = false, followRuns = false, clarity = false;
 };
 }

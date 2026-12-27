@@ -114,4 +114,26 @@ Esa primera versión acertaba más el intervalo, pero daba más golpes. Un barri
 
 Mejora las dos cosas sin añadir latencia, pero queda lejos del techo en el intervalo. Sigue desactivado en el plugin (`setFollowRuns`) hasta la escucha.
 
-**Escucha a ciegas, pendiente:** `poc_audio/ESCUCHAR_E5D.html`, 6 pistas de Vocadito en sus 8 s con más melismas. Compara LIVE, melismas (seguimiento continuo) y natural (seguimiento, consonantes completas, y afinación y timbre propios por voz; 1 ms más, 8,0 ms como máximo).
+**Escucha a ciegas:** `poc_audio/ESCUCHAR_E5D.html`, 6 pistas de Vocadito en sus 8 s con más melismas. Compara LIVE, melismas (seguimiento continuo) y natural (seguimiento, consonantes completas, y afinación y timbre propios por voz; 1 ms más, 8,0 ms como máximo).
+
+Resultado (27-12-2026, 12 filas): melismas 5, natural 2, LIVE 1, iguales 4. Todas «Casi»: ninguna le vale todavía. Defectos que describe: voces opacas a veces, falta de agudo, mucho ruido de fondo, falta de pronunciación y plosivas feas en el grave.
+
+## Claridad (27-12-2026)
+Los defectos aparecen en las medidas de los mismos audios (3.ª arriba, 6 pistas, dB frente al original por bandas). Arreglo (`setClarity`, sin latencia):
+
+- granos de consonante con paso alto de 250 Hz (24 dB/oct), y consonantes al 70 % en vez del 25 %;
+- estante de +2,5 dB desde 5 kHz en los granos de nota;
+- puerta de las armonías según el ruido de fondo: se abre 14 dB por encima del mínimo de los últimos 3-4 s sin altura.
+
+| | Notas, 6-10 kHz | Consonantes, 3-6 kHz | Consonantes, 40-150 Hz | Pausas, 3-6 kHz |
+|---|---|---|---|---|
+| Melismas (consonantes al 25 %) | -1,5 | -3,7 | -5,2 | -10,8 |
+| Natural (consonantes al 100 %) | -1,1 | -0,7 | -0,1 | -0,3 |
+| **Clara** | +1,0 | -0,9 | -6,4 | -4,5 |
+| **Clara y natural** | +0,4 | -1,3 | -5,7 | -4,9 |
+
+Límite: en los momentos más callados la armonía baja 15-21 dB en 3 pistas, pero solo 2-6 dB en las otras 3, que casi no tienen pausas limpias. Ahí hay más ruido que con las consonantes al 25 % (-11 dB).
+
+VcHostTests: 66 de 66, 4 de ellas nuevas para melismas y claridad. Ambas siguen desactivadas en el plugin.
+
+**Escucha a ciegas, pendiente:** `poc_audio/ESCUCHAR_E5E.html` (melismas, clara, clara y natural).

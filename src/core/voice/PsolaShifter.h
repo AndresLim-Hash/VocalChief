@@ -9,6 +9,7 @@
 #pragma once
 
 #include "../analysis/PitchTracker.h"
+#include "Biquad.h"
 
 #include <algorithm>
 #include <array>
@@ -46,6 +47,11 @@ public:
         mask = size - 1;
         for (auto& s : streams)
             s.marks.assign ((size_t) markCapacity, {});
+        for (auto& v : voices)
+        {
+            v.low1 = v.low2 = Biquad::highPass (sr, consonantLowCut);
+            v.air = Biquad::highShelf (sr, std::min (airHz, 0.4 * sr), airDb);
+        }
         reset();
     }
 
@@ -66,6 +72,9 @@ public:
             v.ts = (double) -delay;
             v.cursor = 0;
             v.numGrains = 0;
+            v.low1.reset();
+            v.low2.reset();
+            v.air.reset();
         }
     }
 
@@ -80,6 +89,9 @@ public:
         alignRate = align;
         narrowing = narrow;
     }
+    /** Claridad (KI-018): quita el golpe grave de las consonantes de las armonías y repone el agudo que pierden los granos
+        en las notas. Se aplica a cada tipo de grano por separado, así que no hay que adivinar dónde empieza cada uno. */
+    void setClarity (bool on) noexcept { clarity = on; }
     /** Timbre de una voz: escala sus formantes (1 = los de la lead; > 1, más pequeña y clara). Lee como mucho
         |1 - escala| semigranos por delante: hay que dar ese margen con `lookahead` en prepare(). */
     void setTimbre (int v, float formantScale) noexcept { voices[(size_t) v].timbre = formantScale; }
@@ -161,6 +173,7 @@ private:
     {
         double ts = 0.0, a = 0.0;
         float L = 1.0f, gain = 0.0f;
+        bool voiced = false;
     };
 
     static constexpr int maxGrains = 16;
@@ -175,6 +188,7 @@ private:
         int stream = 0;
         std::array<Grain, maxGrains> grains {};
         int numGrains = 0;
+        Biquad low1, low2, air;
     };
 
     void generateMarks (Stream& st, bool aligned) noexcept
@@ -285,14 +299,14 @@ private:
                 const float g = m->voiced ? v.voicedGain : v.unvoicedGain;
                 const float width = m->voiced && v.ratio > 1.0f && narrowing > 0.0f ? L * std::pow (v.ratio, -narrowing) : L;
                 if (v.numGrains < maxGrains)
-                    v.grains[(size_t) v.numGrains++] = { v.ts, m->pos, width, g };
+                    v.grains[(size_t) v.numGrains++] = { v.ts, m->pos, width, g, m->voiced };
                 v.ts += m->step / r;
             }
             else
                 v.ts += L; // aún no hay marca válida (arranque)
         }
 
-        float y = 0.0f;
+        float y = 0.0f, consonant = 0.0f;
         for (int g = 0; g < v.numGrains;)
         {
             Grain& gr = v.grains[(size_t) g];
@@ -305,11 +319,11 @@ private:
             if (off > -gr.L)
             {
                 const float w = 0.5f + 0.5f * std::cos ((float) (3.14159265358979323846 * off / gr.L));
-                y += gr.gain * w * read (gr.a + off * v.timbre);
+                (gr.voiced ? y : consonant) += gr.gain * w * read (gr.a + off * v.timbre);
             }
             ++g;
         }
-        return y;
+        return clarity ? v.air (y) + v.low2 (v.low1 (consonant)) : y + consonant;
     }
 
     double sr = 48000.0;
@@ -320,7 +334,8 @@ private:
     std::array<Stream, 2> streams; // 0: por predicción; 1: alineadas con los pulsos
     long long now = -1;
     double phaseAnchor = 0.0;
-    bool phaseValid = false;
+    bool phaseValid = false, clarity = false;
+    static constexpr double consonantLowCut = 250.0, airHz = 5000.0, airDb = 2.5;
     float alignRate = 0.1f, narrowing = 0.6f;
     std::array<Voice, maxVoices> voices {};
 };
