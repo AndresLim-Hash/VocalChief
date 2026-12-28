@@ -6,6 +6,7 @@
 #include "ChordPanel.h"
 #include "NoteEditor.h"
 #include "OptionsPanel.h"
+#include "ReferencePanel.h"
 #include "Guide.h"
 #include "VoiceMap.h"
 
@@ -25,6 +26,7 @@ public:
     void showChords (bool);
     void showOptions (bool);
     void showCharacter (bool);
+    void showReference (bool);              // solo en la versión independiente
     CharacterPanel& characterPanel() noexcept { return character; }
     static constexpr int width = 900, height = 600;
     OptionsPanel& optionsPanel() noexcept { return options; }
@@ -58,18 +60,19 @@ private:
     void presetsMenu();
     void savePreset();
     void closePanels();
-    bool panelOpen() const { return chords.isVisible() || options.isVisible() || character.isVisible(); }
+    bool panelOpen() const { return chords.isVisible() || options.isVisible() || character.isVisible() || base.isVisible(); }
     std::vector<Guide::Step> steps (Topic);
 
     VocalChiefProcessor& processor;
     Choice engineMode, key, scale, reg, midiMode, output, arrange, arrangeHeight;
     Fader harmonyLevel, leadLevel, gate, consonants, glide, natural, hardness, variation;
     Toggle align, trackLead, keyFromLive;
-    juce::TextButton captureButton, placeButton, clearButton, notesButton, chordsButton, optionsButton, characterButton, presetsButton, helpButton;
+    juce::TextButton captureButton, placeButton, clearButton, notesButton, chordsButton, optionsButton, characterButton, presetsButton, helpButton, baseButton, playButton;
     NoteEditor noteEditor;
     ChordPanel chords;
     OptionsPanel options;
     CharacterPanel character;
+    ReferencePanel base;
     VoiceMap map;
     Guide guide;
     juce::TooltipWindow tooltips { this, 600 };

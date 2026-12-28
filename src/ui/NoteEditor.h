@@ -18,6 +18,7 @@ public:
     void refresh();
     void setLayer (int);                    // 0 = voz cantada, 1-4 = armonías
     void select (std::set<int>);
+    int doubtful() const noexcept { return doubts; }
     /** Para la visita guiada: los botones de arriba y los mandos de la nota elegida. */
     juce::Rectangle<int> toolsArea() const { return undoButton.getBounds().getUnion (resetButton.getBounds()); }
     juce::Rectangle<int> inspectorArea() const { return vibrato.getBounds().getUnion (muteButton.getBounds()); }
@@ -51,6 +52,8 @@ private:
     void joinSelection();
     void resetSelection();
     void toggleMute();
+    void nextDoubtful();
+    bool isDoubtful (int index) const; // detectada con poca seguridad y sin corregir
     void zoom (double factor, double around);
     void showAll();
     void centreOnNotes();
@@ -91,9 +94,11 @@ private:
     std::shared_ptr<const List> mappedList;
     std::vector<double> map;               // mapa de tiempo de la capa a la vista
     int mappedLayer = -1;
+    std::vector<float> sure;               // confianza de cada nota de `list`
+    int doubts = 0;
 
     std::array<juce::TextButton, 5> layers;
-    juce::TextButton undoButton, redoButton, cutButton, joinButton, resetButton, closer, wider, muteButton;
+    juce::TextButton undoButton, redoButton, cutButton, joinButton, resetButton, doubtButton, closer, wider, muteButton;
     juce::Slider vibrato, gain, timbre;
     juce::ScrollBar horizontal { false }, vertical { true };
 };

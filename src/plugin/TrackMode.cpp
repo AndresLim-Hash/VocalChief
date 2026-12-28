@@ -238,7 +238,8 @@ juce::MemoryBlock notesIn (const void* data, size_t size)
     return { static_cast<const char*> (data) + offset + (size_t) h.bytes, size - offset - (size_t) h.bytes };
 }
 
-/** Cambio de frecuencia de muestreo con sinc y ventana de Hann, sin retraso. */
+}
+
 std::vector<float> resampled (const std::vector<float>& x, double from, double to)
 {
     if (std::abs (from - to) < 0.5 || x.empty())
@@ -271,6 +272,8 @@ std::vector<float> resampled (const std::vector<float>& x, double from, double t
     return y;
 }
 
+namespace
+{
 float peakOf (const std::vector<float>& x)
 {
     const auto r = juce::FloatVectorOperations::findMinAndMax (x.data(), (int) x.size());
@@ -522,6 +525,7 @@ juce::uint64 TrackMode::signature (const Made& m)
     all (m.plan.timbre);
     all (m.plan.gain);
     all (m.plan.map);
+    if (! m.plan.air.empty()) all (m.plan.air); // vacía no cuenta: lo guardado antes de la 0.14 sigue valiendo
     const int method = (int) m.method;
     add (&method, sizeof method);
     add (&m.human, sizeof m.human);
@@ -1333,10 +1337,17 @@ track::VoicePlan TrackMode::planFor (const Settings& s, const NoteList& l, int v
     if (gains)   fill (p.gain, [] (const VoiceEdit& e) { return e.mute ? 0.0f : std::pow (10.0f, e.gain / 20.0f); });
     if (timbres) fill (p.timbre, [&] (const VoiceEdit& e) { return std::pow (2.0f, (e.timbre + own.formants) / 12.0f); });
 
+    if (own.consonants != 1.0f || own.breaths != 1.0f)
+    {
+        p.air = track::breaths (contour);
+        for (float& a : p.air) a = own.consonants + a * (own.breaths - own.consonants);
+        track::detail::boxSmooth (p.air, ramp);
+    }
+
     if (! p.map.empty())
     {
         // Todo pasa a tramas de salida, y el vibrato de las notas estiradas conserva su velocidad.
-        for (auto* curve : { &p.shift, &p.gain, &p.timbre })
+        for (auto* curve : { &p.shift, &p.gain, &p.timbre, &p.air })
             if (! curve->empty())
             {
                 auto there = *curve;

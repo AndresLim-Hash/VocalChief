@@ -38,6 +38,7 @@ NoteEditor::NoteEditor (Track& t, std::function<double()> now, std::function<boo
     cutButton.setColour (juce::TextButton::buttonOnColourId, Theme::warning);
     button (joinButton, "Unir", [this] { joinSelection(); });
     button (resetButton, "Restaurar", [this] { resetSelection(); });
+    button (doubtButton, "Dudosas", [this] { nextDoubtful(); });
     button (wider, "–", [this] { zoom (1.0 / 1.5, viewStart + 0.5 * roll.getWidth() / scale); });
     button (closer, "+", [this] { zoom (1.5, viewStart + 0.5 * roll.getWidth() / scale); });
     button (muteButton, "Silenciar", [this] { toggleMute(); });
@@ -53,6 +54,7 @@ NoteEditor::NoteEditor (Track& t, std::function<double()> now, std::function<boo
     cutButton.setTooltip (u8 ("Pulsa después sobre una nota para partirla en dos. También con doble clic en la nota."));
     joinButton.setTooltip (u8 ("Une las notas seleccionadas en una. Con una sola, la une a la siguiente."));
     resetButton.setTooltip (u8 ("Quita los retoques de las notas seleccionadas. Sin selección, los quita todos."));
+    doubtButton.setTooltip (u8 ("Va a la siguiente nota que puede estar mal reconocida, de las marcadas en amarillo. Escúchala y, si hace falta, corrígela en «Voz»."));
     wider.setTooltip ("Aleja la vista.");
     closer.setTooltip ("Acerca la vista.");
     muteButton.setTooltip (u8 ("Calla las notas seleccionadas en esta voz (Supr)."));
@@ -101,6 +103,8 @@ void NoteEditor::resized()
     joinButton.setBounds (top.removeFromLeft (56));
     top.removeFromLeft (4);
     resetButton.setBounds (top.removeFromLeft (84));
+    top.removeFromLeft (14);
+    doubtButton.setBounds (top.removeFromLeft (110));
     closer.setBounds (top.removeFromRight (30));
     top.removeFromRight (4);
     wider.setBounds (top.removeFromRight (30));
@@ -153,6 +157,17 @@ void NoteEditor::updateMap()
 {
     if (mappedList == list && mappedLayer == layer)
         return;
+    if (mappedList != list)
+    {
+        sure.clear();
+        doubts = 0;
+        if (list != nullptr && score != nullptr)
+            for (const auto& n : *list)
+            {
+                sure.push_back (vc::track::confidence (score->contour, n.sung, score->tuning));
+                doubts += ! n.corrected && sure.back() < vc::track::doubtful;
+            }
+    }
     map = mapShown();
     mappedList = list;
     mappedLayer = layer;
@@ -172,6 +187,32 @@ void NoteEditor::select (std::set<int> s)
     chosen = std::move (s);
     updateControls();
     repaint();
+}
+
+bool NoteEditor::isDoubtful (int i) const
+{
+    return list != nullptr && sure.size() == list->size() && juce::isPositiveAndBelow (i, (int) sure.size()) && ! (*list)[(size_t) i].corrected && sure[(size_t) i] < vc::track::doubtful;
+}
+
+void NoteEditor::nextDoubtful()
+{
+    if (list == nullptr || list->empty()) return;
+    const int n = (int) list->size(), from = chosen.empty() ? -1 : *chosen.begin();
+    for (int k = 1; k <= n; ++k)
+        if (const int i = (from + k + n) % n; isDoubtful (i))
+        {
+            if (layer != 0) setLayer (0); // se corrigen en la voz cantada
+            select ({ i });
+            const auto& s = (*list)[(size_t) i].sung;
+            const double at = s.first * score->contour.hop, width = roll.getWidth() / scale;
+            if (at < viewStart || at > viewStart + 0.9 * width) viewStart = at - 0.3 * width;
+            const double rows = roll.getHeight() / noteHeight;
+            if (s.midi > viewTop - 1.0 || s.midi < viewTop - rows + 1.0) viewTop = s.midi + 0.5 * rows;
+            lastTouch = juce::Time::getMillisecondCounter();
+            clampView();
+            repaint();
+            return;
+        }
 }
 
 void NoteEditor::showAll()
@@ -233,6 +274,8 @@ void NoteEditor::updateControls()
     for (int i = 0; i < 5; ++i) layers[(size_t) i].setToggleState (i == layer, juce::dontSendNotification);
     undoButton.setEnabled (track.canUndo());
     redoButton.setEnabled (track.canRedo());
+    doubtButton.setButtonText (doubts > 0 ? "Dudosas: " + juce::String (doubts) : juce::String ("Sin dudas"));
+    doubtButton.setEnabled (doubts > 0);
     cutButton.setToggleState (cutting, juce::dontSendNotification);
     const bool any = list != nullptr && ! chosen.empty() && *chosen.rbegin() < (int) list->size();
     const bool sings = any && shownNote ((*list)[(size_t) *chosen.begin()]) >= 0;
@@ -693,6 +736,11 @@ void NoteEditor::paint (juce::Graphics& g)
                 g.setColour (Theme::text);
                 g.drawRoundedRectangle (box, 3.0f, 1.5f);
             }
+            if (layer == 0 && ! on && isDoubtful (i))
+            {
+                g.setColour (Theme::warning);
+                g.drawRoundedRectangle (box, 3.0f, 1.5f);
+            }
             if (touched (n) && part == 0) // retocada: esquina marcada
             {
                 g.setColour (Theme::warning);
@@ -778,7 +826,7 @@ void NoteEditor::paint (juce::Graphics& g)
         else
         {
             title = Theme::noteName (shownNote (n));
-            detail = layer == 0 ? (n.corrected ? juce::String ("corregida") : juce::String ("detectada"))
+            detail = layer == 0 ? (n.corrected ? juce::String ("corregida") : sure.size() == list->size() ? "segura al " + juce::String (juce::roundToInt (100.0f * sure[(size_t) *chosen.begin()])) + " %" : juce::String())
                                 : u8 ("cantas ") + Theme::noteName (n.sung.midi);
             if (const auto t = timeShown (n); t != vc::track::NoteTime())
             {
@@ -803,7 +851,7 @@ void NoteEditor::paint (juce::Graphics& g)
     g.setColour (working ? Theme::accent2 : Theme::dim);
     g.setFont (Theme::font (11.0f));
     g.drawText (working ? u8 ("Calculando...") : cutting ? u8 ("Haz clic en una nota para partirla ahí. Pulsa otra vez «Cortar» para terminar.")
-                : layer == 0 ? u8 ("«Voz»: corrige aquí las notas mal detectadas. Lo que cambies vale para todas las armonías. Doble clic: cortar. Ctrl + rueda: zoom.")
+                : layer == 0 ? u8 ("«Voz»: corrige aquí las notas mal detectadas; en amarillo, las dudosas. Vale para todas las armonías. Doble clic: cortar. Ctrl + rueda: zoom.")
                              : u8 ("Arrastra una nota: arriba o abajo cambia la altura; a los lados, la mueve; por un extremo, la alarga. Doble clic: cortar. Mayús + clic: varias. Supr: silenciar."),
                 36, inspectorTop + 64, getWidth() - 72, 18, juce::Justification::centredLeft);
 }

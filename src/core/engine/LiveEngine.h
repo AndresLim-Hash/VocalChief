@@ -3,6 +3,7 @@
 // decisiones se toman al completar una trama de análisis (cada 2,5 ms) o cuando cambian las notas MIDI.
 #pragma once
 
+#include "../analysis/Breath.h"
 #include "../analysis/NoteTracker.h"
 #include "../harmony/LiveHarmonizer.h"
 #include "../harmony/VoiceModes.h"
@@ -53,6 +54,7 @@ public:
         shifter.prepare (sampleRate, reg, PsolaShifter::MarkChoice::Nearest, PitchMethod::Voted, lookahead);
         sr = sampleRate;
         notes.prepare (sr / shifter.pitch().hopSize());
+        breath.prepare (sr / shifter.pitch().hopSize());
         framesPerBlock = std::max (1, (int) (sr / shifter.pitch().hopSize()));
         envStep = (float) (1.0 / (0.010 * sr));
         const double frame = shifter.pitch().hopSize() / sr;
@@ -67,6 +69,8 @@ public:
     {
         shifter.reset();
         notes.reset();
+        breath.reset();
+        airy = 0.0f;
         lead = -1;
         decided = false;
         arranged = 0;
@@ -164,6 +168,9 @@ public:
         character[(size_t) v].vibrato = vibrato;
     }
 
+    /** Cuánto se oyen en una voz las consonantes y las respiraciones (0-1), sobre setUnvoicedGain(). */
+    void setNoises (int v, float consonants, float breaths) noexcept { noises[(size_t) v] = { consonants, breaths }; }
+
     /** Nota MIDI de cada voz (-1 = ninguna). Vale desde la muestra siguiente. */
     void setMidiNote (int v, int note) noexcept
     {
@@ -218,6 +225,10 @@ public:
     static constexpr float vibratoHz[numVoices] = { 5.6f, 5.2f, 5.0f, 4.7f }, vibratoDepth = 0.5f; // semitonos con el vibrato al máximo
 
 private:
+    struct Noises { float consonants = 1.0f, breaths = 1.0f; };
+    std::array<Noises, (size_t) numVoices> noises {};
+    BreathDetector breath;
+    float airy = 0.0f; // 0: consonante; 1: respiración
     struct Character { float formants = 0.0f, scale = 1.0f, vibrato = 0.0f, phase = 0.0f; };
     std::array<Character, (size_t) numVoices> character {};
     float held = 0.0f, swell = 0.0f;
@@ -290,6 +301,8 @@ private:
         }
         else
             leadState = f.rms >= gate ? LeadState::Unvoiced : LeadState::Silence;
+        const float air = breath.push (f.voiced, f.rms) ? 1.0f : 0.0f;
+        airy += std::clamp (air - airy, -0.25f, 0.25f); // 10 ms
         updateNatural();
         updateTargets ((float) (1000.0 * shifter.pitch().hopSize() / sr));
     }
@@ -429,7 +442,8 @@ private:
                 const float d = v.target - v.current;
                 v.current = std::abs (d) < 0.02f ? v.target : v.current + d * std::min (1.0f, 3.0f * elapsedMs / (follow > 0.0f ? std::min (glideMs, run.glideMs) : glideMs));
             }
-            shifter.setVoice (i, v.on || v.env > 0.0f, v.current + detune[(size_t) i], unvoicedGain);
+            const auto& own = noises[(size_t) i];
+            shifter.setVoice (i, v.on || v.env > 0.0f, v.current + detune[(size_t) i], unvoicedGain * (own.consonants + airy * (own.breaths - own.consonants)));
         }
     }
 

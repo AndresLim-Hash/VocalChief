@@ -2,6 +2,7 @@
 // Sin tiempo real: reserva memoria con libertad.
 #pragma once
 
+#include "../analysis/Breath.h"
 #include "../analysis/PitchTracker.h"
 
 #include <algorithm>
@@ -17,6 +18,7 @@ struct Contour
     double hop = 0.0025;       // segundos entre tramas
     std::vector<float> pitch;  // semitonos MIDI; 0 = sin altura
     std::vector<float> rms;
+    std::vector<float> clarity; // seguridad de la altura, 0-1
 };
 
 struct Note
@@ -52,6 +54,7 @@ inline Contour analyse (const std::vector<float>& x, double sr, Register reg, fl
     const int frames = (int) (x.size() / (size_t) hop) + 1;
     c.pitch.assign ((size_t) frames, 0.0f);
     c.rms.assign ((size_t) frames, 0.0f);
+    c.clarity.assign ((size_t) frames, 0.0f);
     std::vector<float> padded (x);
     padded.resize (x.size() + (size_t) (half + 2 * hop), 0.0f);
     for (size_t pos = 0; pos + (size_t) hop <= padded.size(); pos += (size_t) hop)
@@ -64,9 +67,36 @@ inline Contour analyse (const std::vector<float>& x, double sr, Register reg, fl
             continue;
         const auto& f = pt.frame();
         c.rms[(size_t) i] = f.rms;
+        c.clarity[(size_t) i] = f.clarity;
         c.pitch[(size_t) i] = f.voiced && f.f0 > 0.0f ? 69.0f + 12.0f * std::log2 (f.f0 / 440.0f) : 0.0f;
     }
     return c;
+}
+
+/** Dónde se respira: 1 en el aire, 0 en lo demás. Hueco sin altura de más de 0,2 s, bastante más débil que lo cantado y sin
+    contar lo pegado a las notas, que son consonantes. */
+inline std::vector<float> breaths (const Contour& c)
+{
+    const int n = (int) c.pitch.size();
+    std::vector<float> air ((size_t) n, 0.0f), sung;
+    for (int i = 0; i < n; ++i)
+        if (c.pitch[(size_t) i] > 0.0f) sung.push_back (c.rms[(size_t) i]);
+    if (sung.empty())
+        return air;
+    std::nth_element (sung.begin(), sung.begin() + (long) (sung.size() / 2), sung.end());
+    const float most = sung[sung.size() / 2] * std::pow (10.0f, BreathDetector::below / 20.0f);
+    const int gap = (int) std::lround (0.2 / c.hop), after = (int) std::lround (0.04 / c.hop), before = (int) std::lround (0.06 / c.hop);
+    for (int i = 0; i < n;)
+    {
+        if (c.pitch[(size_t) i] > 0.0f) { ++i; continue; }
+        int e = i;
+        while (e < n && c.pitch[(size_t) e] <= 0.0f) ++e;
+        if (e - i > gap || i == 0 || e == n)
+            for (int k = i == 0 ? 0 : i + after; k < (e == n ? n : e - before); ++k)
+                air[(size_t) k] = c.rms[(size_t) k] < most ? 1.0f : 0.0f;
+        i = e;
+    }
+    return air;
 }
 
 /** Desafinación global respecto a La = 440, en semitonos (-0,5 a 0,5). */
@@ -145,6 +175,28 @@ inline std::vector<Note> segment (const Contour& c, float change = 24.0f)
     }
     return notes;
 }
+
+/** Probabilidad de que una nota esté bien reconocida, 0-1. Regresión ajustada con las notas anotadas a mano de Vocadito (40
+    canciones, 2.206 notas): dudan las cortas, las que se mueven mucho y las de altura poco clara. */
+inline float confidence (const Contour& c, const Note& a, float tune)
+{
+    double clear = 0.0, moves = 0.0;
+    int count = 0;
+    for (int i = std::max (0, a.first); i <= a.last && i < (int) c.pitch.size(); ++i)
+        if (const float p = c.pitch[(size_t) i]; p > 0.0f)
+        {
+            clear += c.clarity[(size_t) i];
+            moves += std::abs (p - a.centre);
+            ++count;
+        }
+    if (count == 0)
+        return 0.0f;
+    const double seconds = std::clamp ((a.last - a.first + 1) * c.hop, 0.02, 0.4);
+    const double s = 4.163 + 1.815 * std::log (seconds) + 0.083 * std::abs (a.centre - tune - (float) a.midi) - 0.546 * std::log (1.02 - std::min (1.0, clear / count))
+                     - 1.829 * std::min (1.0, moves / count);
+    return (float) (1.0 / (1.0 + std::exp (-s)));
+}
+constexpr float doubtful = 0.6f; // por debajo, conviene revisarla
 
 /** Lo que debe cantar una nota. */
 struct Goal

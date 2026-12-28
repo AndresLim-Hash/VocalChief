@@ -32,7 +32,7 @@ juce::String u8Text (const char* s) { return juce::String::fromUTF8 (s); }
 using Theme::noteName;
 }
 
-VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : processor (p), noteEditor (p.track, [&p] { return p.songSeconds(); }, [&p] { return p.telemetry.playing.load(); }), chords (p), options (p), character (p), map (p)
+VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : processor (p), noteEditor (p.track, [&p] { return p.songSeconds(); }, [&p] { return p.telemetry.playing.load(); }), chords (p), options (p), character (p), base (p), map (p)
 {
     addChoice (engineMode, "mode");
     addChoice (key, "key");
@@ -113,8 +113,11 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : processor (p), not
     button (helpButton, "?", [this] { helpMenu(); });
     button (characterButton, "Carácter", [this] { showCharacter (! character.isVisible()); });
     button (presetsButton, "Presets", [this] { presetsMenu(); });
+    button (baseButton, "Base", [this] { showReference (! base.isVisible()); });
+    button (playButton, "Reproducir", [this] { processor.reference.play (! processor.reference.playing()); });
     addAndMakeVisible (map);
     addChildComponent (character);
+    addChildComponent (base);
     addChildComponent (chords);
     addChildComponent (options);
     addChildComponent (noteEditor); // tapa el resto cuando se abre
@@ -133,6 +136,7 @@ void VocalChiefEditor::closePanels()
     chords.setVisible (false);
     options.setVisible (false);
     character.setVisible (false);
+    base.setVisible (false);
 }
 
 void VocalChiefEditor::showCharacter (bool on)
@@ -141,6 +145,16 @@ void VocalChiefEditor::showCharacter (bool on)
     character.setVisible (on);
     resized();
     if (on) characterButton.toFront (false);
+    guide.toFront (false);
+    timerCallback();
+}
+
+void VocalChiefEditor::showReference (bool on)
+{
+    if (on) closePanels();
+    base.setVisible (on);
+    resized();
+    if (on) baseButton.toFront (false);
     guide.toFront (false);
     timerCallback();
 }
@@ -230,6 +244,13 @@ void VocalChiefEditor::timerCallback()
     map.setVisible (! panelOpen() && ! noteEditor.isVisible());
     map.refresh();
     characterButton.setButtonText (character.isVisible() ? "Volver" : u8Text ("Carácter"));
+    using Base = vc::Reference::Status;
+    const auto file = processor.reference.status();
+    baseButton.setVisible (processor.standalone);
+    baseButton.setButtonText (base.isVisible() ? juce::String ("Volver") : file == Base::Empty ? juce::String ("Base: ninguna") : "Base: " + processor.reference.file().getFileNameWithoutExtension());
+    playButton.setVisible (processor.standalone && file == Base::Ready && ! base.isVisible());
+    playButton.setButtonText (processor.reference.playing() ? "Parar" : "Reproducir");
+    if (base.isVisible()) base.refresh();
     if (character.isVisible()) character.refresh();
     if (chords.isVisible()) chords.refresh();
     if (options.isVisible()) options.refresh();
@@ -307,6 +328,9 @@ void VocalChiefEditor::resized()
     harmonyLevel.box.setBounds (cell (656, 3).withWidth (210));
     map.setBounds (468, 96, 398, 102);
     character.setBounds (0, 60, 900, 540);
+    base.setBounds (0, 60, 900, 540);
+    baseButton.setBounds (base.isVisible() ? juce::Rectangle<int> (20, 72, 70, 25) : juce::Rectangle<int> (580, 412, 190, 25));
+    playButton.setBounds (776, 412, 90, 25);
     guide.setBounds (getLocalBounds());
     noteEditor.setBounds (0, 60, 900, 540);
     chords.setBounds (0, 60, 900, 540);
@@ -542,7 +566,7 @@ void VocalChiefEditor::paintTrack (juce::Graphics& g)
         }
     if (! processor.telemetry.hasTransport.load())
     {
-        text = u8 ("Este modo necesita un DAW: aquí no hay canción que seguir");
+        text = u8 (processor.standalone ? "Falta la canción: elige un audio en «Base»" : "Este modo necesita un DAW: aquí no hay canción que seguir");
         colour = Theme::warning;
     }
     g.setFont (Theme::font (13.0f));
@@ -574,7 +598,7 @@ bool VocalChiefEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
     if (files.size() != 1)
         return false;
-    return juce::File (files[0]).hasFileExtension ("mid;midi") || (processor.trackMode() && juce::File (files[0]).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"));
+    return juce::File (files[0]).hasFileExtension ("mid;midi") || ((processor.trackMode() || processor.standalone) && juce::File (files[0]).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"));
 }
 
 void VocalChiefEditor::filesDropped (const juce::StringArray& files, int, int)
@@ -589,6 +613,12 @@ void VocalChiefEditor::filesDropped (const juce::StringArray& files, int, int)
         showChords (true);
         return;
     }
-    if (files.size() == 1)
+    if (files.size() != 1) return;
+    if (base.isVisible() || ! processor.trackMode()) // en LIVE, un audio suelto es la base; en Pista, la voz
+    {
+        if (processor.standalone) base.open (juce::File (files[0]));
+        showReference (processor.standalone);
+    }
+    else
         processor.track.loadFile (juce::File (files[0]), processor.songSeconds());
 }

@@ -21,16 +21,17 @@ public:
 
 private:
     using State = juce::AudioProcessorValueTreeState;
+    void step (int by);
     void say (const juce::String&, bool good);
 
     VocalChiefProcessor& processor;
     juce::ComboBox source;
-    juce::ToggleButton latch, repeat;
+    juce::ToggleButton latch, repeat, byMidi;
     juce::TextEditor written;
     juce::Slider firstBar;
-    juce::TextButton copyButton, keyButton, forgetButton;
+    juce::TextButton copyButton, keyButton, forgetButton, backButton, nextButton;
     std::unique_ptr<State::ComboBoxAttachment> sourceLink;
-    std::unique_ptr<State::ButtonAttachment> latchLink;
+    std::unique_ptr<State::ButtonAttachment> latchLink, byMidiLink;
 
     juce::Rectangle<int> song;
     juce::String notice;

@@ -46,6 +46,8 @@ CharacterPanel::CharacterPanel (VocalChiefProcessor& p) : processor (p)
         const auto name = "H" + juce::String (v + 1), id = "h" + juce::String (v + 1);
         add (timbre[(size_t) v], id + "Timbre", Theme::voice (v), name + u8 (": a la izquierda, una voz más grande y oscura; a la derecha, más pequeña y clara. La nota no cambia."));
         add (vibrato[(size_t) v], id + "Vibrato", Theme::voice (v), name + u8 (": vibrato propio en las notas largas, además del tuyo."));
+        add (consonants[(size_t) v], id + "Consonants", Theme::voice (v), name + u8 (": cuánto se oyen sus consonantes. Bajarlas en alguna voz evita que las eses se amontonen."));
+        add (breaths[(size_t) v], id + "Breaths", Theme::voice (v), name + u8 (": cuánto se oyen sus respiraciones. A 0, solo respiras tú."));
     }
 }
 
@@ -83,9 +85,11 @@ void CharacterPanel::resized()
     for (int v = 0; v < vc::numVoices; ++v)
     {
         auto r = column (v).reduced (12, 0).withTrimmedTop (62);
-        timbre[(size_t) v].setBounds (r.removeFromTop (24));
-        r.removeFromTop (36);
-        vibrato[(size_t) v].setBounds (r.removeFromTop (24));
+        for (auto* s : { &timbre[(size_t) v], &vibrato[(size_t) v], &consonants[(size_t) v], &breaths[(size_t) v] })
+        {
+            s->setBounds (r.removeFromTop (24));
+            r.removeFromTop (28);
+        }
     }
 }
 
@@ -107,12 +111,12 @@ void CharacterPanel::paint (juce::Graphics& g)
         g.drawText ("H" + juce::String (v + 1), r.getX() + 14, r.getY() + 8, 60, 24, juce::Justification::centredLeft);
         g.setFont (Theme::font (12.0f));
         g.setColour (Theme::dim);
-        g.drawText ("Timbre", r.getX() + 14, r.getY() + 40, 100, 20, juce::Justification::centredLeft);
-        g.drawText ("Vibrato propio", r.getX() + 14, r.getY() + 100, 120, 20, juce::Justification::centredLeft);
+        static const char* names[] = { "Timbre", "Vibrato propio", "Consonantes", "Respiraciones" };
+        for (int i = 0; i < 4; ++i) g.drawText (names[i], r.getX() + 14, r.getY() + 42 + 52 * i, 120, 20, juce::Justification::centredLeft);
     }
     g.setFont (Theme::font (13.0f));
     g.setColour (Theme::dim);
-    g.drawFittedText (u8 (processor.trackMode() ? "El timbre hace la voz más grande o más pequeña sin cambiar la nota. Se suma al timbre de cada nota en «Editar notas». Cada cambio vuelve a calcular la voz.\nPara que además entren y afinen a su aire, sube Variación en la ventana principal."
-                                                : "El timbre hace la voz más grande o más pequeña sin cambiar la nota. El vibrato propio entra en las notas largas.\nPara que además afinen a su aire, sube Natural en la ventana principal."),
-                      { 20, 312, 860, 60 }, juce::Justification::topLeft, 3);
+    g.drawFittedText (u8 (processor.trackMode() ? "El timbre hace la voz más grande o más pequeña sin cambiar la nota. Se suma al timbre de cada nota en «Editar notas». Cada cambio vuelve a calcular la voz.\nPara que además entren y afinen a su aire, sube Variación en la ventana principal.\nLas consonantes y las respiraciones se reconocen solas: si alguna se confunde, ajusta el volumen de la nota de al lado."
+                                                : "El timbre hace la voz más grande o más pequeña sin cambiar la nota. El vibrato propio entra en las notas largas.\nPara que además afinen a su aire, sube Natural en la ventana principal.\nConsonantes y Respiraciones se suman al control Consonantes de la ventana principal, que vale para todas. En directo, una respiración tarda una décima en reconocerse."),
+                      { 20, 390, 860, 90 }, juce::Justification::topLeft, 5);
 }

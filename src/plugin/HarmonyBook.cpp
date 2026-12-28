@@ -108,6 +108,26 @@ Chord HarmonyBook::written (double beat, const Chord& before) const noexcept
     return c != nullptr ? *c : Chord {};
 }
 
+int HarmonyBook::advance (int from, int by) const noexcept
+{
+    const juce::SpinLock::ScopedTryLockType sl (snapshotLock);
+    if (! sl.isLocked())
+        return busy;
+    const int n = snapshot != nullptr ? (int) snapshot->steps.size() : 0;
+    if (n == 0)
+        return -1;
+    for (; by > 0; --by) from = from + 1 < n ? from + 1 : snapshot->loop ? 0 : n - 1;
+    return std::min (n - 1, std::max (-1, from + by));
+}
+
+Chord HarmonyBook::step (int index, const Chord& before) const noexcept
+{
+    const juce::SpinLock::ScopedTryLockType sl (snapshotLock);
+    if (! sl.isLocked())
+        return before;
+    return snapshot != nullptr && juce::isPositiveAndBelow (index, (int) snapshot->steps.size()) ? snapshot->steps[(size_t) index] : Chord {};
+}
+
 //==============================================================================
 void HarmonyBook::endPass()
 {
@@ -304,7 +324,14 @@ void HarmonyBook::rebuild()
 //==============================================================================
 void HarmonyBook::publish()
 {
-    auto next = parsed.valid() ? std::make_unique<Snapshot> (Snapshot { parsed, (firstBar - 1) * barBeats, looping }) : nullptr;
+    std::unique_ptr<Snapshot> next;
+    if (parsed.valid())
+    {
+        next = std::make_unique<Snapshot> (Snapshot { parsed, (firstBar - 1) * barBeats, looping, {} });
+        for (const auto& s : parsed.chords)
+            if (s.chord.valid() && (next->steps.empty() || ! (next->steps.back() == s.chord))) next->steps.push_back (s.chord);
+        if (looping && next->steps.size() > 1 && next->steps.front() == next->steps.back()) next->steps.pop_back();
+    }
     const juce::SpinLock::ScopedLockType sl (snapshotLock);
     std::swap (snapshot, next);
 }
@@ -344,6 +371,11 @@ void HarmonyBook::setLoop (bool on)
 juce::String HarmonyBook::text() const { const juce::ScopedLock sl (lock); return typed; }
 int HarmonyBook::start() const { const juce::ScopedLock sl (lock); return firstBar; }
 bool HarmonyBook::loop() const { const juce::ScopedLock sl (lock); return looping; }
+std::vector<Chord> HarmonyBook::steps() const
+{
+    const juce::ScopedLock sl (lock); // `snapshot` solo se cambia con este cierre: leerlo aquí no estorba al audio
+    return snapshot != nullptr ? snapshot->steps : std::vector<Chord> {};
+}
 Progression HarmonyBook::progression() const { const juce::ScopedLock sl (lock); return parsed; }
 
 bool HarmonyBook::importMidi (const juce::File& f, double atBeat)

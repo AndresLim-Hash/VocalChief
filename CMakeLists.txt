@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
-project(VocalChief VERSION 0.13.1 LANGUAGES C CXX)
+project(VocalChief VERSION 0.14.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,6 +63,8 @@ set(VC_PLUGIN_SOURCES
     src/ui/VoiceMap.cpp
     src/ui/CharacterPanel.cpp
     src/plugin/Presets.cpp
+    src/plugin/Reference.cpp
+    src/ui/ReferencePanel.cpp
     src/ui/PluginEditor.cpp)
 
 set(VC_JUCE_DEFS
@@ -71,6 +73,10 @@ set(VC_JUCE_DEFS
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0   # solo notas: sin miles de parámetros de CC
     JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+if(WIN32)
+    list(APPEND VC_JUCE_DEFS JUCE_ASIO=1) # interfaces con ASIO en la versión independiente (RF-HOST-06); cabecera incluida en JUCE
+endif()
 
 target_sources(VocalChief PRIVATE ${VC_PLUGIN_SOURCES})
 target_compile_options(VocalChief PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
@@ -146,6 +152,11 @@ add_executable(VcF0Export tests/poc/F0Export.cpp)
 target_link_libraries(VcF0Export PRIVATE vc_core)
 target_compile_options(VcF0Export PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
 
+
+# Respiraciones y confianza de las notas: datos para calibrarlas.
+add_executable(VcPocNoise tests/poc/PocNoise.cpp)
+target_link_libraries(VcPocNoise PRIVATE vc_core)
+target_compile_options(VcPocNoise PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
 
 # PoC-7: HQ de la PoC-4 sobre los mismos fragmentos que CLONE (tools/ml/compare_clone.py).
 add_executable(VcHqRender tests/poc/HqRender.cpp)

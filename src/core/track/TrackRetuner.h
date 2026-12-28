@@ -22,12 +22,14 @@ struct RenderOptions
     const std::atomic<bool>* cancel = nullptr; // si pasa a true, el resultado no vale y se vuelve cuanto antes
 };
 
-/** Lo que hace una voz en cada trama de salida. `timbre` (escala de formantes) y `gain` vacíos = 1.
+/** Lo que hace una voz en cada trama de salida. `timbre` (escala de formantes), `gain` y `air` (lo que se oye de lo que no
+    tiene altura: consonantes y respiraciones) vacíos = 1.
     `map` (Timeline::map) dice qué trama cantada suena en cada una; vacío = la misma. */
 struct VoicePlan
 {
     std::vector<float> shift, timbre, gain;
     std::vector<double> map;
+    std::vector<float> air;
 };
 
 namespace detail
@@ -450,7 +452,8 @@ inline std::vector<float> renderRange (const std::vector<float>& x, double sr, c
     {
         const double f = moved ? detail::at (plan.map, (double) (a + i) / hop) : (double) (a + i) / hop;
         const float w = std::clamp (detail::at (voiced, f), 0.0f, 1.0f);
-        y[i] = detail::at (present, f) * (std::sqrt (w) * y[i] + std::sqrt (1.0f - w) * xs[i]);
+        const float air = plan.air.size() == n ? detail::at (plan.air, (double) (a + i) / hop) : 1.0f;
+        y[i] = detail::at (present, f) * (std::sqrt (w) * y[i] + std::sqrt (1.0f - w) * air * xs[i]);
     }
     std::vector<float> z (to - from);
     for (size_t i = 0; i < z.size(); ++i)
@@ -509,7 +512,7 @@ inline std::vector<std::pair<int, int>> changedPhrases (const Contour& c, const 
     };
     // Los 3 últimos del hueco ya son de la frase siguiente, así que se revisan con ella.
     auto differs = [&] (int i) {
-        return moves (i) || std::abs (value (was.gain, i) - value (now.gain, i)) > 1.0e-5f
+        return moves (i) || std::abs (value (was.gain, i) - value (now.gain, i)) > 1.0e-5f || std::abs (value (was.air, i) - value (now.air, i)) > 1.0e-5f
             || (pitch[(size_t) i] > 0.0f && (std::abs (was.shift[(size_t) i] - now.shift[(size_t) i]) > 1.0e-4f
                                              || std::abs (value (was.timbre, i) - value (now.timbre, i)) > 1.0e-5f));
     };
@@ -539,6 +542,6 @@ inline std::vector<std::pair<int, int>> changedPhrases (const Contour& c, const 
 inline std::vector<float> render (const std::vector<float>& x, double sr, const Contour& c, std::vector<float> curve, const RenderOptions& o = {})
 {
     std::vector<float> tone;
-    return renderRange (x, sr, c, { std::move (curve), {}, {}, {} }, o, tone, 0, x.size());
+    return renderRange (x, sr, c, { std::move (curve), {}, {}, {}, {} }, o, tone, 0, x.size());
 }
 }

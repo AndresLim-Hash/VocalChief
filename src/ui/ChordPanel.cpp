@@ -30,7 +30,7 @@ ChordPanel::ChordPanel (VocalChiefProcessor& p) : processor (p)
     box (source, "De dónde salen los acordes. El mejor disponible: MIDI, lo escrito, Live y lo que se oye, en ese orden.");
     sourceLink = std::make_unique<State::ComboBoxAttachment> (p.state, "chords", source);
 
-    for (auto* t : { &latch, &repeat })
+    for (auto* t : { &latch, &repeat, &byMidi })
     {
         t->setColour (juce::ToggleButton::textColourId, Theme::text);
         t->setColour (juce::ToggleButton::tickColourId, Theme::accent);
@@ -41,6 +41,10 @@ ChordPanel::ChordPanel (VocalChiefProcessor& p) : processor (p)
     repeat.setButtonText ("Repetir hasta el final");
     repeat.onClick = [this] { processor.harmony.setLoop (repeat.getToggleState()); };
     box (repeat, "La progresión vuelve a empezar cuando se acaba.");
+
+    byMidi.setButtonText (u8 ("Pasar con MIDI o pedal"));
+    box (byMidi, "Con la canción parada, cada nota MIDI (o el pedal) pasa al siguiente acorde escrito, en vez de tocar un acorde.");
+    byMidiLink = std::make_unique<State::ButtonAttachment> (p.state, "stepByMidi", byMidi);
 
     written.setMultiLine (true);
     written.setReturnKeyStartsNewLine (true);
@@ -77,6 +81,8 @@ ChordPanel::ChordPanel (VocalChiefProcessor& p) : processor (p)
         b.onClick = std::move (f);
         box (b, tip);
     };
+    button (backButton, "‹", "Vuelve al acorde anterior. Antes del primero, deja de mandar lo escrito.", [this] { step (-1); });
+    button (nextButton, "Siguiente acorde", "Sin canción en marcha, pasa a mano por los acordes escritos. Solo en LIVE; al reproducir, manda la canción.", [this] { step (1); });
     button (copyButton, "Escribir lo recibido", "Pasa a texto los acordes que han llegado, para corregirlos a mano.", [this] {
         if (processor.harmony.text().trim().isNotEmpty() && juce::Time::getMillisecondCounter() > confirmUntil)
         {
@@ -109,6 +115,13 @@ ChordPanel::ChordPanel (VocalChiefProcessor& p) : processor (p)
     refresh();
 }
 
+void ChordPanel::step (int by)
+{
+    if (const auto s = processor.chordSource(); s != ChordSource::Written && s != ChordSource::Best)
+        source.setSelectedItemIndex ((int) ChordSource::Best); // si no, no se oiría nada
+    processor.stepChord (by);
+}
+
 void ChordPanel::say (const juce::String& s, bool good)
 {
     notice = s;
@@ -126,6 +139,10 @@ void ChordPanel::refresh()
     copyButton.setButtonText (juce::Time::getMillisecondCounter() < confirmUntil ? u8 ("¿Sustituir lo escrito?") : u8 ("Escribir lo recibido"));
     keyButton.setEnabled (processor.liveKeyStatus() == VocalChiefProcessor::LiveKey::Off);
     const auto s = processor.chordSource();
+    const bool hand = ! processor.trackMode() && ! processor.telemetry.playing.load() && ! h.steps().empty();
+    nextButton.setEnabled (hand);
+    backButton.setEnabled (hand && processor.telemetry.handStep.load() >= 0);
+    byMidi.setEnabled (! processor.trackMode());
     latch.setEnabled (s == ChordSource::Midi || s == ChordSource::Best);
     repaint();
 }
@@ -137,6 +154,9 @@ void ChordPanel::resized()
     written.setBounds (20, 82, 620, 96);
     firstBar.setBounds (740, 84, 110, 24);
     repeat.setBounds (654, 114, 200, 24);
+    backButton.setBounds (654, 150, 34, 26);
+    nextButton.setBounds (694, 150, 156, 26);
+    byMidi.setBounds (654, 393, 220, 24);
     song = { 20, 222, getWidth() - 40, 22 + 5 * rowHeight };
     copyButton.setBounds (20, 392, 170, 26);
     keyButton.setBounds (198, 392, 150, 26);
@@ -177,7 +197,13 @@ void ChordPanel::paint (juce::Graphics& g)
     else if (p.length > 0.0) { state = juce::String ((int) p.chords.size()) + " acordes en " + juce::String (p.length / view.barBeats, std::abs (p.length / view.barBeats - std::round (p.length / view.barBeats)) < 0.01 ? 0 : 1) + u8 (" compases"); colour = Theme::good; }
     else state = u8 ("Un acorde por compás, o varios entre barras:  Am | F G | C:3 G7 | %     «:3» son tres pulsos; «%» repite; «-» es sin acorde");
     g.setColour (colour);
-    g.drawText (state, 20, 180, 850, 20, juce::Justification::centredLeft);
+    g.drawText (state, 20, 180, 630, 20, juce::Justification::centredLeft);
+    if (const int hand = t.handStep.load(); hand >= 0)
+        if (const auto steps = processor.harmony.steps(); hand < (int) steps.size())
+        {
+            g.setColour (Theme::good);
+            g.drawText ("A mano: " + juce::String (vc::harmony::chordName (steps[(size_t) hand])) + "  (" + juce::String (hand + 1) + " de " + juce::String (steps.size()) + ")", 654, 180, 226, 20, juce::Justification::centredLeft);
+        }
 
     // Ocho compases alrededor del cursor, una fila por fuente.
     const double bar = view.barBeats, at = t.ppq.load();
@@ -240,7 +266,8 @@ void ChordPanel::paint (juce::Graphics& g)
             if (! processor.link->alive()) colour = Theme::warning;
             break;
         case ChordSource::Heard:
-            if (t.sidechainChannels.load() == 0) { advice = u8 ("Conecta el acompañamiento a la entrada lateral (sidechain) de este plugin."); colour = Theme::warning; }
+            if (processor.standalone) { advice = t.hasTransport.load() ? "Seguridad: " + juce::String (juce::roundToInt (100.0f * t.heardConfidence.load())) + u8 (" %. Reproduce la base para que los reconozca.") : u8 ("Elige una base en la ventana principal: los acordes se reconocen escuchándola."); }
+            else if (t.sidechainChannels.load() == 0) { advice = u8 ("Conecta el acompañamiento a la entrada lateral (sidechain) de este plugin."); colour = Theme::warning; }
             else advice = "Seguridad: " + juce::String (juce::roundToInt (100.0f * t.heardConfidence.load())) + u8 (" %. Acierta más en pop y rock que en jazz o funk: revísalo con «Escribir lo recibido».");
             break;
     }

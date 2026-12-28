@@ -44,6 +44,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "keyFromLive", 1 }, "Tonalidad de Live", false));
     choice ("chords", "Acordes", { "Sin acordes", u8 ("El mejor disponible"), "Escritos", "MIDI", "De Live (MASTER LINK)", u8 ("De oído (sidechain)") }, 0);
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "chordLatch", 1 }, "Mantener el acorde MIDI", true));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "stepByMidi", 1 }, "Pasar de acorde con MIDI", false));
     choice ("arrange", "Reparto", { "Por intervalos", "Natural", "Pop", "R&B", "Soul", "Close", "Open", "Counterpoint", u8 ("Electrónico") }, 0);
     choice ("arrangeHeight", "Reparto: altura", { u8 ("Según el estilo"), "Por encima", "Por debajo" }, 0);
     real ("harmonyLevel", u8 ("Nivel armonías"), -60.0f, 6.0f, 0.1f, 0.0f, "dB");
@@ -62,6 +63,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         real (id + "Pan", name + "pan", -100.0f, 100.0f, 1.0f, pans[v], "");
         real (id + "Timbre", name + "timbre", -5.0f, 5.0f, 0.1f, 0.0f, "st");
         real (id + "Vibrato", name + "vibrato", 0.0f, 100.0f, 1.0f, 0.0f, "%");
+        real (id + "Consonants", name + "consonantes", 0.0f, 100.0f, 1.0f, 100.0f, "%");
+        real (id + "Breaths", name + "respiraciones", 0.0f, 100.0f, 1.0f, 100.0f, "%");
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { id + "Mute", 1 }, name + "mute", false));
         layout.add (std::make_unique<AudioParameterBool> (ParameterID { id + "Solo", 1 }, name + "solo", false));
     }
@@ -105,12 +108,13 @@ VocalChiefProcessor::VocalChiefProcessor()
     arrangeParam = get ("arrange");
     heightParam = get ("arrangeHeight");
     harmonyLevelParam = get ("harmonyLevel");
+    stepByMidiParam = get ("stepByMidi");
     for (auto& a : liveAlternatives) a = (int8_t) -1;
     for (int v = 0; v < vc::numVoices; ++v)
     {
         const juce::String id = "h" + juce::String (v + 1);
         voiceParams[(size_t) v] = { get (id + "Mode"), get (id + "Semitones"), get (id + "Degrees"), get (id + "Level"), get (id + "Pan"),
-                                     get (id + "Timbre"), get (id + "Vibrato"), get (id + "Mute"), get (id + "Solo") };
+                                     get (id + "Timbre"), get (id + "Vibrato"), get (id + "Mute"), get (id + "Solo"), get (id + "Consonants"), get (id + "Breaths") };
     }
     startTimerHz (10);
 }
@@ -171,7 +175,7 @@ vc::TrackMode::Settings VocalChiefProcessor::trackSettings() const
     s.style = arrangeStyle();
     s.height = arrangeHeight();
     for (size_t v = 0; v < s.voices.size(); ++v)
-        s.character[v] = { voiceParams[v].timbre->load(), voiceParams[v].vibrato->load() * 0.01f };
+        s.character[v] = { voiceParams[v].timbre->load(), voiceParams[v].vibrato->load() * 0.01f, voiceParams[v].consonants->load() * 0.01f, voiceParams[v].breaths->load() * 0.01f };
     for (size_t v = 0; v < s.voices.size(); ++v)
         s.voices[v] = { (vc::VoiceMode) juce::roundToInt (voiceParams[v].mode->load()), juce::roundToInt (voiceParams[v].semitones->load()),
                         juce::roundToInt (voiceParams[v].degrees->load()) + firstDegree };
@@ -341,6 +345,11 @@ void VocalChiefProcessor::prepareToPlay (double newSampleRate, int)
     midiChords.reset();
     chord = liveChord = writtenChord = heardChord = {};
     told = {};
+    hand = -1;
+    lastStep = -1;
+    pedal = false;
+    telemetry.handStep = -1;
+    if (standalone) reference.prepare (newSampleRate);
     for (auto& g : gains)
         for (auto* s : { &g.mainL, &g.mainR, &g.aux })
             s->reset (newSampleRate, 0.02);
@@ -394,13 +403,26 @@ void VocalChiefProcessor::handleMidi (const juce::MidiMessage& m, double beat)
     if (telemetry.playing.load() && ! isNonRealtime() && m.isNoteOnOrOff())
         harmony.note (m.getNoteNumber(), ch, m.isNoteOn(), beat);
     const double now = (double) clock / getSampleRate();
+    const bool steps = stepping();
+    if (m.isController() && m.getControllerNumber() == 64)
+    {
+        const bool down = m.getControllerValue() >= 64;
+        if (steps && down && ! pedal) ++stepsAsked;
+        pedal = down;
+    }
     if (m.isNoteOn())
     {
         held[(size_t) ((ch - 1) * 128 + m.getNoteNumber())] = true;
         telemetry.midiNoteOns.fetch_add (1);
         telemetry.lastNote = m.getNoteNumber();
         telemetry.lastChannel = ch;
-        if (! melody) midiChords.on (m.getNoteNumber(), now);
+        if (steps && ! melody)
+        {
+            // Las notas de un mismo acorde llegan casi juntas: cuentan una vez.
+            if (lastStep < 0 || (double) (clock - lastStep) > 0.08 * getSampleRate()) ++stepsAsked;
+            lastStep = clock;
+        }
+        else if (! melody) midiChords.on (m.getNoteNumber(), now);
     }
     else if (m.isNoteOff())
     {
@@ -422,6 +444,18 @@ void VocalChiefProcessor::updateChord (double beat, double seconds)
     const bool playing = telemetry.playing.load();
     midiChords.update (seconds, latchParam->load() > 0.5f);
     writtenChord = playing ? harmony.written (beat + chordAhead * telemetry.bpm.load() / 60.0, writtenChord) : vc::harmony::Chord {};
+    if (playing || trackMode())
+    {
+        stepsAsked = 0;
+        hand = -1;
+    }
+    else if (const int by = stepsAsked.exchange (0); by != 0)
+    {
+        if (const int next = harmony.advance (hand, by); next != vc::HarmonyBook::busy) hand = next;
+        else stepsAsked += by; // la progresión se está cambiando: en el trozo siguiente
+    }
+    handChord = hand >= 0 ? harmony.step (hand, handChord) : vc::harmony::Chord {};
+    telemetry.handStep = hand;
     chord = {};
     int from = 0;
     const auto offer = [&] (Source s, const vc::harmony::Chord& c) {
@@ -431,7 +465,8 @@ void VocalChiefProcessor::updateChord (double beat, double seconds)
             from = (int) s;
         }
     };
-    offer (Source::Midi, midiChords.chord());
+    offer (Source::Written, handChord); // lo pasado a mano gana siempre
+    if (! stepping()) offer (Source::Midi, midiChords.chord());
     offer (Source::Written, writtenChord);
     offer (Source::Live, liveChord);
     offer (Source::Heard, heardChord);
@@ -536,7 +571,7 @@ void VocalChiefProcessor::assignVoiceNotes()
         engine.setMidiNote (v, note[(size_t) v]);
 }
 
-void VocalChiefProcessor::readTransport()
+void VocalChiefProcessor::readTransport (bool withReference)
 {
     // Los campos pueden faltar: se conserva lo último válido.
     bool playing = false;
@@ -551,6 +586,17 @@ void VocalChiefProcessor::readTransport()
             if (auto s = pos->getTimeInSamples()) telemetry.sample = *s;
             else if (telemetry.bpm.load() > 0.0) telemetry.sample = std::llround (telemetry.ppq.load() * 60.0 / telemetry.bpm.load() * getSampleRate());
         }
+    if (withReference)
+    {
+        // Sin DAW, la canción es la base.
+        const double bpm = juce::jlimit (30.0, 300.0, (double) reference.tempo.load());
+        playing = reference.playing();
+        telemetry.hasTransport = true;
+        telemetry.bpm = bpm;
+        telemetry.barBeats = 4.0;
+        telemetry.sample = reference.position();
+        telemetry.ppq = (double) reference.position() / getSampleRate() * bpm / 60.0;
+    }
     telemetry.playing = playing;
     telemetry.nonRealtime = isNonRealtime();
 }
@@ -599,6 +645,7 @@ void VocalChiefProcessor::readParameters (bool bypassed)
         engine.setVoice (v, { (vc::VoiceMode) juce::roundToInt (p.mode->load()), juce::roundToInt (p.semitones->load()),
                               juce::roundToInt (p.degrees->load()) + firstDegree });
         engine.setCharacter (v, p.timbre->load(), p.vibrato->load() * 0.01f);
+        engine.setNoises (v, p.consonants->load() * 0.01f, p.breaths->load() * 0.01f);
         const bool heard = p.mute->load() < 0.5f && (! anySolo || p.solo->load() > 0.5f);
         const float level = heard ? harmonies * gainOf (p.level->load()) : 0.0f;
         // Una voz sale por su Hn solo si el host la ha conectado; si no, por la principal: nunca se pierde (KI-017).
@@ -665,7 +712,8 @@ void VocalChiefProcessor::process (juce::AudioBuffer<float>& buffer, juce::MidiB
     telemetry.blocks.fetch_add (1);
     if (numSamples > telemetry.maxBlockSeen.load())
         telemetry.maxBlockSeen = numSamples;
-    readTransport();
+    const bool withReference = standalone && reference.begin();
+    readTransport (withReference);
     readParameters (bypassed);
 
     // Sidechain: antes de escribir, porque comparte canales con la salida.
@@ -676,6 +724,11 @@ void VocalChiefProcessor::process (juce::AudioBuffer<float>& buffer, juce::MidiB
         for (int c = 0; c < bus.getNumChannels(); ++c)
             sc += juce::square ((double) bus.getRMSLevel (c, 0, numSamples)) / bus.getNumChannels();
         listen (bus, numSamples);
+    }
+    else if (withReference)
+    {
+        const auto base = reference.ahead (numSamples);
+        listen (base, base.getNumSamples());
     }
     else listen ({}, 0);
     report (numSamples);
@@ -768,8 +821,10 @@ void VocalChiefProcessor::process (juce::AudioBuffer<float>& buffer, juce::MidiB
                     auxL[i] = auxR[i] = voices[v][i] * g.aux.getNextValue();
             }
         }
+        if (withReference) reference.mix (mainOut, pos, n);
         pos += n;
     }
+    if (withReference) reference.end();
 
     telemetry.leadRms = numSamples > 0 ? (float) std::sqrt (leadSum / numSamples) : 0.0f;
     telemetry.leadState = (int) engine.state();
@@ -811,6 +866,9 @@ void VocalChiefProcessor::getStateInformation (juce::MemoryBlock& dest)
             child.setProperty ("value", value->load(), nullptr);
     tree.removeChild (tree.getChildWithName (vc::HarmonyBook::treeType), nullptr);
     tree.appendChild (harmony.save(), nullptr);
+    tree.removeChild (tree.getChildWithName ("REFERENCE"), nullptr);
+    if (standalone)
+        tree.appendChild ({ "REFERENCE", { { "file", reference.file().getFullPathName() }, { "level", reference.level.load() }, { "tempo", reference.tempo.load() } } }, nullptr);
     if (auto xml = tree.createXml())
         copyXmlToBinary (*xml, dest);
     track.save (dest); // detrás del XML: las versiones anteriores lo ignoran
@@ -840,6 +898,17 @@ void VocalChiefProcessor::setStateInformation (const void* data, int size)
             auto tree = juce::ValueTree::fromXml (*xml);
             const auto book = tree.getChildWithName (vc::HarmonyBook::treeType);
             tree.removeChild (book, nullptr);
+            if (const auto base = tree.getChildWithName ("REFERENCE"); standalone && base.isValid())
+            {
+                const auto number = [&base] (const char* id, float lo, float hi, float otherwise) {
+                    const float x = base.getProperty (id, otherwise);
+                    return std::isfinite (x) ? juce::jlimit (lo, hi, x) : otherwise;
+                };
+                reference.level = number ("level", -60.0f, 6.0f, 0.0f);
+                reference.tempo = number ("tempo", 30.0f, 300.0f, 120.0f);
+                if (const auto path = base["file"].toString(); juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile() && juce::File (path) != reference.file())
+                    reference.load (juce::File (path));
+            }
             // Hasta la 0.10 solo había un interruptor «Acordes de Live».
             const auto old = tree.getChildWithProperty ("id", "chordsFromLive");
             if (old.isValid() && (float) old.getProperty ("value", 0.0f) > 0.5f && ! tree.getChildWithProperty ("id", "chords").isValid())

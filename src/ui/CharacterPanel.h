@@ -1,4 +1,4 @@
-// Ventana de carácter (Etapa 9): el timbre y el vibrato propios de cada armonía, y cuatro combinaciones hechas.
+// Ventana de carácter (Etapa 9): timbre, vibrato, consonantes y respiraciones de cada armonía, y cuatro combinaciones hechas.
 #pragma once
 
 #include "../plugin/PluginProcessor.h"
@@ -17,9 +17,9 @@ public:
 
 private:
     using Link = juce::AudioProcessorValueTreeState::SliderAttachment;
-    static juce::Rectangle<int> column (int v) { return { 20 + v * 217, 106, 209, 190 }; }
+    static juce::Rectangle<int> column (int v) { return { 20 + v * 217, 106, 209, 268 }; }
     VocalChiefProcessor& processor;
     std::array<juce::TextButton, 4> quick;
-    std::array<juce::Slider, (size_t) vc::numVoices> timbre, vibrato;
+    std::array<juce::Slider, (size_t) vc::numVoices> timbre, vibrato, consonants, breaths;
     std::vector<std::unique_ptr<Link>> links; // después de los mandos: se destruyen antes
 };

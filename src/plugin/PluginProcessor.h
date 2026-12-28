@@ -8,6 +8,7 @@
 #include "HarmonyBook.h"
 #include "TrackMode.h"
 #include "Presets.h"
+#include "Reference.h"
 #include "../link/MasterLink.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -40,6 +41,7 @@ struct Telemetry
     std::atomic<int> maxBlockSeen { 0 }, latencyApplied { 0 };
     std::atomic<bool> latencyPending { false };
     std::atomic<int> arrangedKind { -1 };                // LIVE: tipo del acorde que se están repartiendo las voces
+    std::atomic<int> handStep { -1 };                    // acorde escrito al que se ha pasado a mano; -1: ninguno
     std::atomic<long long> blocks { 0 };
 };
 }
@@ -126,6 +128,14 @@ public:
 
     static constexpr int firstDegree = -9;               // índice 0 del parámetro de grados
 
+    /** Pasa a mano por los acordes escritos, con la canción parada y en LIVE (RF-PRG-05): 1 el siguiente, -1 el anterior; antes del
+        primero, ninguno. Desde cualquier hilo. */
+    void stepChord (int by) noexcept { stepsAsked += by; }
+
+    //== Base de la versión independiente (RF-HOST-06). En un DAW no se usa: la canción es la suya.
+    bool standalone = wrapperType == wrapperType_Standalone; // las pruebas lo encienden antes de preparar
+    vc::Reference reference;
+
     vc::Presets presets { state };
     std::atomic<float> windowScale { 1.0f };             // tamaño de la ventana; se guarda con el proyecto
 
@@ -139,6 +149,12 @@ private:
     vc::harmony::ChordListener midiChords;
     vc::harmony::ChordRecognizer recognizer;
     bool liveThere = false;
+    std::atomic<int> stepsAsked { 0 };
+    int hand = -1;                                       // puesto en la progresión al pasar a mano
+    vc::harmony::Chord handChord;
+    long long lastStep = -1;                             // `clock` de la última nota que pasó de acorde
+    bool pedal = false;
+    bool stepping() const noexcept { return stepByMidiParam->load() > 0.5f && ! telemetry.playing.load() && ! trackMode(); }
     long long lastHeard = -1;                            // `clock` del último acorde reconocido en esta pasada; -1: ninguno
     long long clock = 0;                                 // muestras procesadas: los 30 ms de margen valen también parado
     struct { bool open = false; double fromBeat = 0.0, toBeat = 0.0, fromSeconds = 0.0, toSeconds = 0.0; vc::harmony::Chord live, heard; bool hasLive = false, hasHeard = false; } told; // lo que falta por contar a `harmony`
@@ -154,7 +170,7 @@ private:
     Setup requestedSetup() const;
     int latencyOf (const Setup& s) const { return s.align ? engines[(size_t) s.reg].latencySamples() : 0; }
     void updateBusInfo();
-    void readTransport();
+    void readTransport (bool withReference);
     void process (juce::AudioBuffer<float>&, juce::MidiBuffer&, bool bypassed);
     void readParameters (bool bypassed);
     void handleMidi (const juce::MidiMessage&, double beat);
@@ -184,13 +200,13 @@ private:
     bool snapGains = true;
     int auxActive = 0;
 
-    struct VoiceParams { std::atomic<float>*mode, *semitones, *degrees, *level, *pan, *timbre, *vibrato, *mute, *solo; };
+    struct VoiceParams { std::atomic<float>*mode, *semitones, *degrees, *level, *pan, *timbre, *vibrato, *mute, *solo, *consonants, *breaths; };
     std::array<VoiceParams, vc::numVoices> voiceParams {};
     std::atomic<float>*modeParam = nullptr, *trackLeadParam = nullptr, *hardnessParam = nullptr, *variationParam = nullptr;
     std::atomic<float>*outputModeParam = nullptr, *midiModeParam = nullptr, *registerParam = nullptr, *alignParam = nullptr,
         *leadLevelParam = nullptr, *gateParam = nullptr, *consonantsParam = nullptr, *naturalParam = nullptr, *glideParam = nullptr, *keyParam = nullptr,
         *scaleParam = nullptr, *keyFromLiveParam = nullptr, *chordsParam = nullptr, *latchParam = nullptr,
-        *arrangeParam = nullptr, *heightParam = nullptr, *harmonyLevelParam = nullptr;
+        *arrangeParam = nullptr, *heightParam = nullptr, *harmonyLevelParam = nullptr, *stepByMidiParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefProcessor)
 };

@@ -19,7 +19,9 @@ void VocalChiefEditor::addTooltips()
     arrange.box.setTooltip (u8 ("Por intervalos: cada voz en Diatónico sigue el suyo. Con un estilo, se reparten entre ellas las notas del acorde: H1 es la más aguda."));
     arrangeHeight.box.setTooltip (u8 ("Dónde van las voces del reparto: donde diga el estilo, o todas por encima o por debajo de la tuya."));
     optionsButton.setTooltip (u8 ("Cuatro soluciones para cada acorde: segura, con color, abierta e independiente. Elige la que más te guste en cada uno."));
-    characterButton.setTooltip (u8 ("El timbre y el vibrato de cada armonía, para que parezcan personas distintas."));
+    characterButton.setTooltip (u8 ("El timbre, el vibrato, las consonantes y las respiraciones de cada armonía, para que parezcan personas distintas."));
+    baseButton.setTooltip (u8 ("El audio que suena de acompañamiento mientras cantas. También hace avanzar los acordes escritos."));
+    playButton.setTooltip (u8 ("Pone la base en marcha o la para."));
     presetsButton.setTooltip (u8 ("Voces ya preparadas, y las que guardes tú. No cambian la tonalidad ni los acordes."));
     harmonyLevel.box.setTooltip (u8 ("Volumen de las cuatro armonías a la vez."));
     reg.box.setTooltip (u8 ("Elige la más aguda que cubra tu voz: cuanto más aguda, antes llegan las armonías. Cambia al parar la canción."));
@@ -98,6 +100,8 @@ void VocalChiefEditor::showHelp (Topic topic)
 {
     if (topic != Topic::Notes && noteEditor.isVisible())
         showNotes (false);
+    if (base.isVisible())
+        showReference (false);
     if ((topic == Topic::Character) != character.isVisible())
         showCharacter (topic == Topic::Character);
     if ((topic == Topic::Options) != options.isVisible())
@@ -129,7 +133,7 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
         return {
             step ("DE DÓNDE SALEN", "Elige una fuente, o El mejor disponible: manda la primera que tenga acorde, en el orden de las filas de abajo.", [this] { return chords.sourceArea() + chords.getPosition(); }),
             step ("ESCRIBIRLOS", "Un acorde por compás, o varios entre barras. Valen Am7 y Lam7.", [this] { return chords.writeArea() + chords.getPosition(); },
-                  "Escribe Am | F | C | G", "«:2» da la duración en pulsos y «%» repite."),
+                  "Escribe Am | F | C | G", "«:2» da la duración en pulsos y «%» repite. Con la canción parada, «Siguiente acorde» pasa por ellos a mano, o con un pedal."),
             step ("EN LA CANCIÓN", "Una fila por fuente y, al final, los acordes que se usan.", [this] { return chords.songArea() + chords.getPosition(); },
                   "", "En Pista, reproduce la canción una vez para que lleguen."),
             step ("CORREGIR", "Escribir lo recibido los pasa a texto para que cambies los que no estén bien.", [this] { return chords.toolsArea() + chords.getPosition(); },
@@ -139,7 +143,7 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
         return {
             step ("COMBINACIONES", "Cuatro puntos de partida: todas como tú, un coro, tú doblado o voces muy distintas.", [this] { return character.quickArea() + character.getPosition(); },
                   "Elige Coro y compáralo con Natural."),
-            step ("VOZ A VOZ", "Timbre hace la voz más grande o más pequeña sin cambiar la nota. Vibrato propio entra en las notas largas.", [this] { return character.voicesArea() + character.getPosition(); },
+            step ("VOZ A VOZ", "Timbre hace la voz más grande o más pequeña sin cambiar la nota. Vibrato propio entra en las notas largas. Consonantes y Respiraciones, cuánto se oyen en esa voz.", [this] { return character.voicesArea().withWidth (212) + character.getPosition(); },
                   "", "Con más de 2 o 3 semitonos de timbre, el cambio deja de sonar natural.")
         };
     if (topic == Topic::Options)
@@ -163,7 +167,7 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
     if (topic == Topic::Notes)
         return {
             step ("QUÉ NOTAS VES", "Voz enseña lo que has cantado; H1 a H4, lo que canta cada armonía.", zone ({ 20, 64, 236, 26 }),
-                  "", "Corrige en Voz una nota mal reconocida y se corrigen todas las armonías."),
+                  "", "En amarillo, las notas dudosas. Corrígelas en Voz y se corrigen todas las armonías."),
             step ("LAS NOTAS", "Arrástrala arriba o abajo para cambiar su altura, a los lados para moverla y por un extremo para alargarla. Doble clic: la parte en dos.", zone ({ 56, 100, 796, 220 }),
                   "Con una nota seleccionada, las flechas también valen: arriba y abajo, un semitono; a los lados, 10 ms."),
             step ("CORTAR, UNIR, RESTAURAR", "Parte una nota, junta las seleccionadas o les quita los retoques.", [this] { return noteEditor.toolsArea() + noteEditor.getPosition(); },
@@ -206,7 +210,10 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
                           : step ("CÓMO SUENAN", "Puerta corta las armonías en los silencios. Consonantes y Natural las hacen más claras o más humanas. Glide las hace resbalar entre notas.",
                                   [this] { return leadLevel.box.getBounds().getUnion (natural.box.getBounds()).withLeft (295); }));
     t.push_back (step ("CONEXIONES", "Lo que llega de tu DAW y por dónde salen las voces. En amarillo, lo que necesita tu atención.", zone ({ 576, 550, 292, 34 })));
-    t.push_back (step ("PRESETS Y CARÁCTER", "Presets trae voces ya preparadas y guarda las tuyas. Carácter da a cada armonía su timbre y su vibrato.",
+    if (processor.standalone)
+        t.push_back (step ("LA BASE", "Un audio que suena mientras cantas y hace de canción: con él avanzan los acordes escritos o se reconocen de oído.",
+                           [this] { return baseButton.getBounds(); }, "Elige un archivo y pon su tempo."));
+    t.push_back (step ("PRESETS Y CARÁCTER", "Presets trae voces ya preparadas y guarda las tuyas. Carácter da a cada armonía su timbre, su vibrato y su aire.",
                        [this] { return presetsButton.getBounds().getUnion (characterButton.getBounds()); }));
     t.push_back (step ("AYUDA", "Aquí vuelves a abrir esta visita y la guía en PDF. Y si dejas el ratón quieto sobre un control, te dice qué hace.",
                        [this] { return helpButton.getBounds(); }));

@@ -24,7 +24,7 @@ juce::StringArray Presets::ids()
 {
     juce::StringArray all { "arrange", "arrangeHeight", "harmonyLevel", "consonants", "natural", "glide", "hardness", "variation" };
     for (int v = 1; v <= 4; ++v)
-        for (const char* what : { "Mode", "Semitones", "Degrees", "Level", "Pan", "Timbre", "Vibrato" }) all.add ("h" + juce::String (v) + what);
+        for (const char* what : { "Mode", "Semitones", "Degrees", "Level", "Pan", "Timbre", "Vibrato", "Consonants", "Breaths" }) all.add ("h" + juce::String (v) + what);
     return all;
 }
 

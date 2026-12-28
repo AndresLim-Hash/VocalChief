@@ -28,6 +28,12 @@ public:
     /** Acorde escrito en ese pulso. Si la progresión se está cambiando, devuelve `before`. */
     harmony::Chord written (double beat, const harmony::Chord& before) const noexcept;
 
+    /** A mano, con la canción parada (RF-PRG-05): mueve el puesto en la progresión escrita. -1: ninguno; `busy` si no se puede
+        ahora. Avanzar tras el último vuelve al primero si se repite, y si no se queda. */
+    int advance (int from, int by) const noexcept;
+    harmony::Chord step (int index, const harmony::Chord& before) const noexcept;
+    static constexpr int busy = -2;
+
     //== Fuera del audio
     struct Context
     {
@@ -50,6 +56,7 @@ public:
     int start() const;
     bool loop() const;
     harmony::Progression progression() const;
+    std::vector<harmony::Chord> steps() const;              // los acordes por los que se pasa a mano: sin repetir el que ya suena
     /** Notas de un archivo MIDI, a partir de un pulso: sustituyen a las recibidas en ese tramo. */
     bool importMidi (const juce::File&, double atBeat);
     void forget();                                          // borra lo recibido (no lo escrito)
@@ -77,7 +84,7 @@ private:
         harmony::Chord live, heard;
         bool hasLive = false, hasHeard = false;
     };
-    struct Snapshot { harmony::Progression progression; double start = 0.0; bool loop = true; };
+    struct Snapshot { harmony::Progression progression; double start = 0.0; bool loop = true; std::vector<harmony::Chord> steps; };
     struct Taken : harmony::PlayedNote { int pass = 0; bool open = false; };
 
     void push (const Event&) noexcept;
