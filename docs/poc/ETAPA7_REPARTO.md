@@ -1,6 +1,6 @@
 # Etapa 7: reparto de voces por estilos (0.12.0, 28-12-2026)
 
-Lleva al plugin el motor de la [PoC-6](POC6_ARMONIA.md) (D-085). Requisitos cubiertos: RF-HAR-01, 03 a 09 y, en parte, 02 y 11.
+Lleva al plugin el motor de la [PoC-6](POC6_ARMONIA.md) (D-086). Requisitos cubiertos: RF-HAR-01, 03 a 09 y, en parte, 02 y 11.
 
 - **LIVE** (`LiveEngine::arrange`): decide al cambiar la nota, el acorde, la escala o las voces que participan. Al empezar una frase, mientras la nota no está decidida, las voces esperan si las de antes valen.
 - **Pista** (`TrackMode::arrange`): Viterbi con toda la melodía, en el hilo de trabajo. Solo se repite si cambian las notas cantadas, los acordes, la escala o el estilo.

@@ -13,7 +13,7 @@ void VocalChiefEditor::addTooltips()
     engineMode.box.setTooltip (u8 ("LIVE: armoniza lo que cantas en el momento. Pista: armoniza una voz ya grabada, y sus notas se pueden corregir."));
     key.box.setTooltip (u8 ("La nota principal de la canción. La siguen las voces en modo Diatónico."));
     scale.box.setTooltip (u8 ("Mayor o menor. La siguen las voces en modo Diatónico."));
-    keyFromLive.box.setTooltip (u8 ("Sigue la tonalidad y la escala de Ableton Live. Necesita MASTER LINK en una pista MIDI del proyecto: "
+    keyFromLive.box.setTooltip (u8 ("Sigue la tonalidad, la escala y la afinación de Ableton Live. Necesita MASTER LINK en una pista MIDI del proyecto: "
                                     "se instala con VocalChief, búscalo en el navegador de Live."));
     chordsButton.setTooltip (u8 ("Las voces en modo Diatónico se ajustan a los acordes: escritos, por MIDI, de Live o de oído."));
     arrange.box.setTooltip (u8 ("Por intervalos: cada voz en Diatónico sigue el suyo. Con un estilo, se reparten entre ellas las notas del acorde: H1 es la más aguda."));
@@ -104,7 +104,7 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
     const auto keyStep = step ("TONALIDAD DE LIVE", "Con este botón, VocalChief sigue la tonalidad y la escala que tengas puestas en Ableton Live: no hay que repetirlas aquí.",
                                [this] { return keyFromLive.box.getBounds(); },
                                "Busca MASTER LINK en el navegador de Live, ponlo en una pista MIDI y enciende este botón.",
-                               "MASTER LINK se instala con VocalChief y necesita Max for Live. La escala tiene que estar encendida en Live.");
+                               "MASTER LINK se instala con VocalChief y necesita Max for Live. La escala tiene que estar encendida en Live. Si el proyecto no está afinado a La = 440, LIVE también lo tiene en cuenta.");
     const auto chordStep = step ("ACORDES DE LIVE", "Las voces en modo Diatónico se ajustan además al acorde que suena en cada momento.",
                                  [this] { return chordsButton.getBounds(); },
                                  "Pulsa Acordes y elige De Live. En MASTER LINK, elige en ACORDES la pista MIDI que los toca; en Auto, la busca por su nombre.",

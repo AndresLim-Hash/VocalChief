@@ -93,6 +93,10 @@ public:
     LiveKey liveKeyStatus() const noexcept;
     /** La escala que se usa: la de Live si se ha pedido y se conoce; si no, la elegida a mano. También desde el hilo de audio. */
     vc::harmony::Scale scaleInUse() const noexcept;
+    /** El La4 con el que se decide qué nota se canta en LIVE: el del proyecto con «Tonalidad de Live»; si no, 440. */
+    float tuningInUse() const noexcept;
+    /** Recoge la afinación del proyecto. Hilo de mensajes (lo llama el temporizador). */
+    void updateTuning();
     /** La escala de Live en la forma que usa la armonía. Los intervalos (3ª, 5ª...) son de escalas de 7 notas: las demás
         (pentatónicas, blues...) pasan a la mayor o a la menor natural, según su tercera. `mask`: relativa a la tónica. */
     static vc::harmony::Scale scaleFromLive (int root, int mask) noexcept;
@@ -128,6 +132,8 @@ private:
     long long clock = 0;                                 // muestras procesadas: los 30 ms de margen valen también parado
     struct { bool open = false; double fromBeat = 0.0, toBeat = 0.0, fromSeconds = 0.0, toSeconds = 0.0; vc::harmony::Chord live, heard; bool hasLive = false, hasHeard = false; } told; // lo que falta por contar a `harmony`
     mutable std::atomic<int> heldKey { 0 };              // última escala de Live: 1 | modo << 1 | tónica << 4 | máscara << 8; 0 = ninguna
+    std::atomic<float> heldTuning { 440.0f };            // último La4 de Live, en Hz
+    static bool saneTuning (float a4) noexcept { return a4 > 300.0f && a4 < 630.0f; }
     void timerCallback() override;
     vc::TrackMode::Settings trackSettings() const;
     struct Setup { int reg = 1; bool align = false; };

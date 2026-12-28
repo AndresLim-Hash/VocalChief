@@ -281,7 +281,9 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         auto r = area.withTrimmedLeft (140).withTrimmedTop (32);
         const float f0 = t.leadF0.load(), rms = t.leadRms.load();
         row (g, r, "Estado", u8 (names[state]), colours[state]);
-        row (g, r, "Frecuencia", f0 > 0.0f ? juce::String (f0, 1) + " Hz" : u8 ("—"));
+        const float a4 = processor.trackMode() ? 440.0f : processor.tuningInUse();
+        row (g, r, "Frecuencia", (f0 > 0.0f ? juce::String (f0, 1) + " Hz" : u8 ("—"))
+                                     + (std::abs (a4 - 440.0f) > 0.05f ? "  (La = " + juce::String (a4, std::abs (a4 - std::round (a4)) < 0.05f ? 0 : 1) + ")" : juce::String()));
         row (g, r, "Confianza", juce::String (juce::roundToInt (100.0f * juce::jlimit (0.0f, 1.0f, t.leadClarity.load()))) + " %");
         row (g, r, "Nivel", rms > 1.0e-5f ? juce::String (juce::Decibels::gainToDecibels (rms), 1) + " dBFS" : juce::String ("silencio"));
     }
