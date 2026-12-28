@@ -6,7 +6,7 @@
 - Consonantes, ataques y finales no se estiran, y el vibrato conserva su velocidad.
 - Los tiempos se guardan en el proyecto. Las versiones anteriores los ignoran y los pierden si vuelven a guardarlo.
 - Sin mover nada, el sonido es idéntico bit a bit al de la 0.9.0.
-- VcHostTests: 170 comprobaciones. Sin instalar ni probar en Ableton; escucha pendiente.
+- VcHostTests: 170 comprobaciones. Escucha a ciegas del usuario (28-12-2026): 24 de 24 «Natural». Sin instalar ni probar en Ableton.
 
 ## [0.9.0] 28-12-2026: ayuda, guía e instalador, con MASTER LINK (D-082)
 - Botón «?»: visita guiada del modo elegido, ayuda de MASTER LINK, ayuda del editor de notas y guía en PDF.

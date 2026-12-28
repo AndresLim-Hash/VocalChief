@@ -188,7 +188,7 @@ Al reabrir se calcula la voz entera y no por frases: cambia la fase, y el filtro
 
 Al cerrar, Live avisó de que no podía borrar su carpeta `Preferences\Undo`, en uso por otro proceso. Su registro tiene el mismo aviso el 23-12-2026: no viene de este modo. No se sabe qué proceso la retiene.
 
-## P4. Mover y alargar notas (0.10.0, 28-12-2026; faltan la escucha, Ableton y la prueba del usuario)
+## P4. Mover y alargar notas (0.10.0, 28-12-2026; escucha cumplida; faltan Ableton y la prueba del usuario)
 Cada voz lleva un mapa de tiempo: qué trama cantada suena en cada trama de salida (`src/core/track/NoteTiming.h`).
 
 - Cede la parte sostenida de la nota y el silencio. Consonantes, ataques y finales van enteros o casi. La parte sostenida puede quedarse en la quinta parte o crecer hasta cuatro veces.
@@ -210,6 +210,8 @@ El peor p95 es de la voz media 2, que ya es la peor sin tocar. PSOLA sigue mejor
 Recalcular solo la frase cambiada (20 retoques en 4 voces, HQ y PSOLA, con y sin variación): empalmes exactos y, como mucho, el 29 % del trozo de 12 s. En una canción de 4 min, retocar la altura de una nota sigue en 0,25 s.
 
 **Escucha a ciegas:** `poc_audio/ESCUCHAR_P12.html`, 8 filas con una versión sin tocar en cada una. Criterio: las cambiadas se califican de «Rara» como las que no se han tocado.
+
+**Resultado (28-12-2026): cumplido.** «Natural» en las 24 versiones: 8 sin tocar, 4 alargadas con HQ, 4 alargadas con PSOLA, 4 acortadas y 4 movidas. HQ y PSOLA empatan al alargar, así que el método sigue como en D-080. No se escucharon cambios mayores del 35 % ni otros intervalos.
 
 **Límites:** «Incluir la voz original» no se mueve; una nota no puede salir de lo capturado; el temblor de volumen y timbre que acompaña al vibrato sí se estira con la nota.
 
