@@ -114,8 +114,8 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
         return {
             step ("QUÉ NOTAS VES", "Voz enseña lo que has cantado; H1 a H4, lo que canta cada armonía.", zone ({ 20, 64, 236, 26 }),
                   "", "Corrige en Voz una nota mal reconocida y se corrigen todas las armonías."),
-            step ("LAS NOTAS", "Arrastra una nota arriba o abajo para cambiarla. Con un doble clic la partes en dos.", zone ({ 56, 100, 796, 220 }),
-                  "Selecciona una nota y pulsa las flechas del teclado: suben o bajan un semitono; con Mayús, una octava."),
+            step ("LAS NOTAS", "Arrástrala arriba o abajo para cambiar su altura, a los lados para moverla y por un extremo para alargarla. Doble clic: la parte en dos.", zone ({ 56, 100, 796, 220 }),
+                  "Con una nota seleccionada, las flechas también valen: arriba y abajo, un semitono; a los lados, 10 ms."),
             step ("CORTAR, UNIR, RESTAURAR", "Parte una nota, junta las seleccionadas o les quita los retoques.", [this] { return noteEditor.toolsArea() + noteEditor.getPosition(); },
                   "", "Deshacer y Rehacer son de este editor: el Ctrl+Z de tu DAW no ve estos cambios."),
             step ("LA NOTA ELEGIDA", "Vibrato, volumen y timbre de las notas seleccionadas, o silencio si alguna sobra.", [this] { return noteEditor.inspectorArea() + noteEditor.getPosition(); },

@@ -904,6 +904,136 @@ void testNoteEditing()
     q->setPlayHead (nullptr);
 }
 
+/** Mover y alargar notas (P4): dónde empieza y acaba cada una, qué queda igual y guardado. */
+void testNoteTiming()
+{
+    using Track = vc::TrackMode;
+    using Edge = vc::track::Timeline::Edge;
+    const auto song = testSong();
+    const int all = (int) song.size();
+    const std::vector<float> none;
+    FakeHead head;
+    auto p = makeTrack (head);
+    p->track.arm();
+    playSong (*p, head, song, 0, all);
+    stopSong (*p, head);
+    p->track.waitUntilReady (20000);
+    auto listen = [&] (VocalChiefProcessor& who, FakeHead& h) { who.track.waitUntilReady (20000); auto b = playSong (who, h, none, 0, all); stopSong (who, h); return b; };
+    auto level = [] (const juce::AudioBuffer<float>& b, double t) { return rms (b.getReadPointer (0), (int) (t * sr), 960); };
+    auto edge = [&] (const juce::AudioBuffer<float>& b, double from, double to) { // primer instante en que cruza la mitad del nivel de la nota
+        const float half = 0.5f * std::max (level (b, from), level (b, to));
+        const bool up = level (b, from) < half;
+        for (double t = from; t < to; t += 0.001) if ((level (b, t) > half) == up) return t;
+        return -1.0;
+    };
+    const auto before = listen (*p, head);
+    const auto score = p->track.score();
+    const auto& a0 = score->automatic[0].sung;
+    const auto& b0 = score->automatic[1].sung;
+    const double hop = score->contour.hop, end0 = (a0.last + 1) * hop, start1 = b0.first * hop, end1 = (b0.last + 1) * hop;
+
+    // Mover la segunda nota entera hacia atrás: la primera no cambia y la movida es la misma, desplazada.
+    auto l = score->automatic;
+    const double back = Track::moveTime (l, *score, { 1 }, 0, Edge::Both, -0.1);
+    check (std::abs (back + 0.1) < 1.0e-6 && p->track.edit (l), "Tiempo: la nota se mueve lo pedido");
+    const auto moved = listen (*p, head);
+    const double was = edge (before, start1 - 0.12, start1 + 0.2), now = edge (moved, start1 - 0.22, start1 + 0.1);
+    check (std::abs (now - was + 0.1) < 0.005, "Tiempo: la nota movida entra 100 ms antes ("_u + juce::String (1000.0 * (now - was), 1) + ")");
+    float d = 0.0f;
+    for (int i = 0; i < (int) ((end0 - 0.1) * sr); ++i) d = std::max (d, std::abs (moved.getSample (0, i) - before.getSample (0, i)));
+    check (d == 0.0f, "Tiempo: la frase anterior queda idéntica"_u);
+    check (std::abs (noteIn (moved, start1, start1 + 0.4) - 67.0f) < 0.1f && std::abs (level (moved, start1 + 0.2) / level (before, start1 + 0.3) - 1.0f) < 0.06f && maxStep (moved) < 1.3f * maxStep (before),
+           "Tiempo: movida, conserva altura y nivel, sin clics");
+    p->track.undo();
+    check (! p->track.edited(), "Tiempo: mover es un paso de deshacer");
+    listen (*p, head);
+
+    // Acortar y alargar.
+    for (const double change : { -0.25, 0.2 })
+    {
+        l = score->automatic;
+        const double done = Track::moveTime (l, *score, { 0 }, 0, Edge::End, change);
+        p->track.edit (l);
+        const auto y = listen (*p, head);
+        const double from = edge (before, end0 - 0.3, end0 + 0.15), to = edge (y, end0 + done - 0.15, end0 + done + 0.15);
+        check (std::abs (done - change) < 0.0026 && std::abs (to - from - done) < 0.01 && std::abs (noteIn (y, a0.first * hop + 0.1, end0 + done - 0.1) - 64.0f) < 0.1f && maxStep (y) < 1.35f * maxStep (before),
+               "Tiempo: nota "_u + (change < 0 ? "acortada" : "alargada") + " en su sitio, afinada y sin clics (" + juce::String (1000.0 * (to - from), 1) + " ms)");
+    }
+
+    // Límites: no se solapan, no salen de la voz y siguen siendo coherentes.
+    l = score->automatic;
+    const double most = Track::moveTime (l, *score, { 0 }, 0, Edge::End, 5.0);
+    check (most > 0.0 && end0 + most < start1, "Tiempo: una nota no se come a la siguiente"_u);
+    l = score->automatic;
+    const double late = Track::moveTime (l, *score, { 1 }, 0, Edge::Both, 60.0);
+    check (end1 + late <= all / sr + hop, "Tiempo: una nota no sale de lo capturado");
+
+    // Notas ligadas: el borde es de las dos, y unir o cortar lo respeta.
+    l = score->automatic;
+    Track::cut (l, *score, 0, (a0.first + a0.last) / 2);
+    l[1].voice[0].note = 66;
+    const double tie = Track::moveTime (l, *score, { 1 }, 0, Edge::Start, 0.15);
+    check (tie > 0.14 && l[0].voice[0].time.off == l[1].voice[0].time.on && l[1].voice[0].time.off == 0.0f && l[0].voice[1].time.off == 0.0f, "Tiempo: mover un paso ligado alarga una nota y acorta la otra, solo en esa voz");
+    p->track.edit (l);
+    const auto tied = listen (*p, head);
+    const double mid = (a0.first + a0.last) / 2 * hop + tie;
+    check (std::abs (noteIn (tied, mid - 0.25, mid - 0.06) - 64.0f) < 0.15f && std::abs (noteIn (tied, mid + 0.06, mid + 0.25) - 66.0f) < 0.15f && maxStep (tied) < 1.4f * maxStep (before),
+           "Tiempo: el paso de nota suena donde se ha puesto");
+    auto again = l;
+    Track::resetTime (again, *score, { 1 }, 0);
+    check (again[0].voice[0].time == vc::track::NoteTime() && again[1].voice[0].time == vc::track::NoteTime() && again[1].voice[0].note == 66, "Tiempo: restaurar el tiempo no toca lo demás"_u);
+
+    // Guardar, abrir y datos imposibles.
+    Track::moveTime (l, *score, { 2 }, -1, Edge::Both, -0.05);
+    p->track.edit (l);
+    const auto last = listen (*p, head);
+    juce::MemoryBlock saved;
+    p->getStateInformation (saved);
+    FakeHead head2;
+    auto q = makeTrack (head2);
+    q->setStateInformation (saved.getData(), (int) saved.getSize());
+    const auto reopened = listen (*q, head2);
+    check (q->track.notes() != nullptr && *q->track.notes() == *p->track.notes(), "Tiempo: el proyecto guarda los tiempos y vuelven iguales");
+    check (std::abs (edge (reopened, start1 - 0.17, start1 + 0.15) - edge (last, start1 - 0.17, start1 + 0.15)) < 0.004, "Tiempo: al reabrir, las entradas caen en el mismo sitio");
+    l = score->automatic;
+    l[0].voice[0].time = { -50.0f, 80.0f };
+    l[1].voice[0].time = { -3.0f, -4.0f };
+    q->track.edit (l);
+    const auto odd = listen (*q, head2);
+    const auto& t = *q->track.notes();
+    check (odd.getMagnitude (0, all) < 1.5f && t[0].sung.first * hop + t[0].voice[0].time.on > -1.0e-4 && t[0].voice[0].time.off + end0 <= t[1].voice[0].time.on + start1 + 1.0e-4, "Tiempo: unos valores imposibles se corrigen");
+
+    // Ratón y teclado.
+    q->track.edit (score->automatic);
+    {
+        NoteEditor ed (q->track, [] { return 0.0; }, [] { return false; });
+        ed.setSize (900, 540);
+        ed.setLayer (1);
+        ed.refresh();
+        auto dragFrom = [&] (float x, float y, float dx) {
+            auto source = juce::Desktop::getInstance().getMainMouseSource();
+            const auto now2 = juce::Time::getCurrentTime();
+            const juce::Point<float> at (x, y), to (x + dx, y);
+            ed.mouseDown ({ source, at, juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, &ed, &ed, now2, at, now2, 1, false });
+            ed.mouseDrag ({ source, to, juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0, &ed, &ed, now2, at, now2, 1, true });
+            ed.mouseUp ({ source, to, juce::ModifierKeys(), 1, 0, 0, 0, 0, &ed, &ed, now2, at, now2, 1, true });
+        };
+        vc::track::NoteTime whole, right;
+        for (int y = 60; y < 410 && ! q->track.edited(); y += 5)
+            for (int x = 70; x < 850 && ! q->track.edited(); x += 10) dragFrom ((float) x, (float) y, 9.0f);
+        for (const auto& n : *q->track.notes()) if (! (n.voice[0].time == vc::track::NoteTime())) whole = n.voice[0].time;
+        check (whole != vc::track::NoteTime() && (*q->track.notes())[0].voice[0].note == -1, "Tiempo: arrastrar a los lados mueve la nota sin cambiar su altura"_u);
+        ed.keyPressed (juce::KeyPress ('Z', juce::ModifierKeys::commandModifier, 0));
+        check (! q->track.edited(), "Tiempo: Ctrl+Z la devuelve");
+        ed.select ({ 1 });
+        ed.keyPressed (juce::KeyPress (juce::KeyPress::leftKey));
+        const auto& n = (*q->track.notes())[1].voice[0].time;
+        check (std::abs (n.on + 0.01f) < 1.0e-4f && std::abs (n.off + 0.01f) < 1.0e-4f, "Tiempo: la flecha izquierda adelanta la nota 10 ms");
+    }
+    p->setPlayHead (nullptr);
+    q->setPlayHead (nullptr);
+}
+
 void testTrackFile()
 {
     // Archivo estéreo a 44,1 kHz colocado en el segundo 2 de una canción a 48 kHz.
@@ -1434,6 +1564,7 @@ int main (int argc, char** argv)
         {
             l[2].voice[0].note = vc::TrackMode::noteFor (p->track.settings(), 0, l[2]) + 2;
             l[4].voice[0].mute = true;
+            vc::TrackMode::moveTime (l, *p->track.score(), { 2 }, 0, vc::track::Timeline::Edge::End, 0.12);
             p->track.edit (l);
             p->track.waitUntilReady (60000);
         }
@@ -1513,7 +1644,7 @@ int main (int argc, char** argv)
     const std::vector<std::vector<void (*)()>> parts {
         { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems, testClicks, testBypass,
           testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testLiveChords, testHelp, testNoAllocations, testState, testOddBlocks },
-        { testTrackMode, testTrackPlugin, testTrackState, testNoteEditing },
+        { testTrackMode, testTrackPlugin, testTrackState, testNoteEditing, testNoteTiming },
         { testTrackFile, testCpu } };
     for (int i = 0; i < (int) parts.size(); ++i)
         if (part < 0 || part == i)

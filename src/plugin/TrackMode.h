@@ -10,6 +10,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace vc
@@ -62,6 +63,7 @@ public:
         float gain = 0.0f;     // dB
         float timbre = 0.0f;   // semitonos de formantes: negativo, más grave
         bool mute = false;
+        track::NoteTime time;  // principio y final movidos, en segundos
         bool operator== (const VoiceEdit&) const = default;
     };
     struct EditNote
@@ -93,6 +95,13 @@ public:
     static bool cut (NoteList&, const Score&, int index, int frame);
     /** Une las notas de `first` a `last` en una. */
     static bool join (NoteList&, const Score&, int first, int last);
+    /** Mueve el principio, el final o la nota entera en una voz (-1 = todas), hasta donde quepa. Devuelve lo movido, en segundos.
+        Dos notas ligadas comparten borde: si se mueve, una se alarga y la otra se acorta. */
+    static double moveTime (NoteList&, const Score&, const std::set<int>& chosen, int voice, track::Timeline::Edge, double seconds);
+    /** Devuelve esas notas a su sitio y duración (voz -1 = todas). */
+    static void resetTime (NoteList&, const Score&, const std::set<int>& chosen, int voice);
+    /** Mapa de tiempo de una voz: vacío si nada se mueve. */
+    static std::vector<double> timeMap (const NoteList&, const Score&, int voice);
 
     //== Hilo de audio
     struct Position { bool playing = false; long long sample = 0; };
@@ -110,7 +119,7 @@ public:
 private:
     struct Capture { std::vector<float> data; long long start = 0; int written = 0; double rate = 48000.0; bool done = false; };
     struct Source { std::vector<float> x; double rate = 48000.0; };
-    struct Span { long long from, to; int lead; std::array<int, (size_t) numVoices> note; };
+    struct Span { long long from, to; int note; };
     struct Made // cómo se hizo una voz, para rehacer solo lo que cambie
     {
         track::VoicePlan plan;
@@ -125,7 +134,7 @@ private:
         std::array<std::shared_ptr<const std::vector<float>>, (size_t) numVoices> voice;
         std::array<std::shared_ptr<const Made>, (size_t) numVoices> made;
         std::shared_ptr<const std::vector<float>> reference;
-        std::vector<Span> spans;
+        std::array<std::vector<Span>, (size_t) numVoices + 1> spans; // la voz cantada y las cuatro armonías
     };
 
     void run() override;

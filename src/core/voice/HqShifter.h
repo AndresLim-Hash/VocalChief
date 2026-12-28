@@ -86,6 +86,11 @@ public:
     /** Cuánto va por delante la entrada del instante al que se aplica la transposición de setVoice(). */
     int controlLead() const { return st[0].inputLatency(); }
 
+    int outputLead() const { return st[0].outputLatency(); }
+
+    /** Solo la voz 0, con distinta duración a la entrada y a la salida, sin igualar el nivel. No mezclar con process(). */
+    void stretch (const float* in, int nIn, float* out, int nOut) { st[0].process (&in, nIn, &out, nOut); }
+
     /** out[v] puede ser nullptr para no escribir esa voz. */
     void process (const float* in, float* const* out, int n)
     {

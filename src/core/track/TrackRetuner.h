@@ -2,7 +2,7 @@
 // toda la pista y HQ) y un acabado común: consonantes y aire originales, nivel y tono de la voz original.
 #pragma once
 
-#include "NoteSegmenter.h"
+#include "NoteTiming.h"
 #include "../voice/HqShifter.h"
 
 #include <random>
@@ -22,10 +22,12 @@ struct RenderOptions
     const std::atomic<bool>* cancel = nullptr; // si pasa a true, el resultado no vale y se vuelve cuanto antes
 };
 
-/** Lo que hace una voz en cada trama. `timbre` (escala de formantes) y `gain` vacíos = 1. */
+/** Lo que hace una voz en cada trama de salida. `timbre` (escala de formantes) y `gain` vacíos = 1.
+    `map` (Timeline::map) dice qué trama cantada suena en cada una; vacío = la misma. */
 struct VoicePlan
 {
     std::vector<float> shift, timbre, gain;
+    std::vector<double> map;
 };
 
 namespace detail
@@ -62,6 +64,24 @@ inline float at (const std::vector<float>& a, double frame) noexcept
     return a[k] + (float) (f - (double) k) * (a[k1] - a[k]);
 }
 
+/** Lo mismo con el mapa de tiempo; fuera de la pista sigue a velocidad normal. */
+inline double at (const std::vector<double>& a, double frame) noexcept
+{
+    if (frame <= 0.0) return a.front() + frame;
+    const size_t k = (size_t) frame;
+    if (k + 1 >= a.size()) return a.back() + (frame - (double) (a.size() - 1));
+    return a[k] + (frame - (double) k) * (a[k + 1] - a[k]);
+}
+
+/** Trama de salida en la que suena la trama cantada `source`. */
+inline double outOf (const std::vector<double>& map, double source) noexcept
+{
+    const size_t k = (size_t) (std::lower_bound (map.begin(), map.end(), source) - map.begin());
+    if (k == 0) return source - map.front();
+    if (k >= map.size()) return (double) (map.size() - 1) + source - map.back();
+    return (double) k - (map[k] - source) / std::max (1.0e-9, map[k] - map[k - 1]);
+}
+
 /** Altura sin huecos cortos (hasta 15 ms), interpolada; 0 donde no hay voz. */
 inline std::vector<float> filled (const Contour& c)
 {
@@ -78,13 +98,17 @@ inline std::vector<float> filled (const Contour& c)
     return p;
 }
 
-/** PSOLA: marcas de periodo encadenadas por correlación con precisión de fracción de muestra. */
+/** PSOLA: marcas de periodo encadenadas por correlación con precisión de fracción de muestra. `curve` y `timbres` van en tramas
+    de salida; `pitch`, en las cantadas. Con `map`, cada grano sale de donde diga el mapa: al estirar se repiten ciclos. */
 inline std::vector<float> psola (const std::vector<float>& x, double sr, const Contour& c, const std::vector<float>& pitch,
-                                 const std::vector<float>& curve, const std::vector<float>& timbres, const std::atomic<bool>* cancel)
+                                 const std::vector<float>& curve, const std::vector<float>& timbres, const std::vector<double>& map, size_t outSize,
+                                 const std::atomic<bool>* cancel)
 {
     const double hop = c.hop * sr;
-    std::vector<float> y (x.size(), 0.0f);
+    std::vector<float> y (outSize, 0.0f);
     const int n = (int) pitch.size();
+    auto sung = [&] (double ts) { return map.empty() ? ts : at (map, ts / hop) * hop; };
+    auto placed = [&] (double s) { return map.empty() ? s : outOf (map, s / hop) * hop; };
     for (int i = 0; i < n && ! stopped (cancel);)
     {
         if (pitch[(size_t) i] <= 0.0f) { ++i; continue; }
@@ -135,13 +159,15 @@ inline std::vector<float> psola (const std::vector<float>& x, double sr, const C
             marks.push_back (m);
         }
         size_t k = 0;
-        for (double ts = marks.front(); ts < to;)
+        const double end = std::min (placed (to), (double) y.size());
+        for (double ts = map.empty() ? marks.front() : std::max (0.0, placed (marks.front())); ts < end;)
         {
-            while (k + 1 < marks.size() && std::abs (marks[k + 1] - ts) <= std::abs (marks[k] - ts)) ++k;
-            const double r = std::pow (2.0, at (curve, ts / hop) / 12.0), T = period (ts);
+            const double s = sung (ts);
+            while (k + 1 < marks.size() && std::abs (marks[k + 1] - s) <= std::abs (marks[k] - s)) ++k;
+            const double r = std::pow (2.0, at (curve, ts / hop) / 12.0), T = period (s);
             const double L = r > 1.0 ? period (marks[k]) * std::pow (r, -0.6) : period (marks[k]);
             const float timbre = at (timbres, ts / hop);
-            for (int j = std::max (0, (int) std::ceil (ts - L)); j <= std::min ((int) x.size() - 1, (int) (ts + L)); ++j)
+            for (int j = std::max (0, (int) std::ceil (ts - L)); j <= std::min ((int) y.size() - 1, (int) (ts + L)); ++j)
                 y[(size_t) j] += (float) (0.5 + 0.5 * std::cos (3.141592653589793 * (j - ts) / L)) * cubic (x, marks[k] + (j - ts) * timbre);
             ts += T / r;
         }
@@ -173,15 +199,67 @@ inline std::vector<float> hq (const std::vector<float>& x, double sr, const Cont
     return { y.begin() + delay, y.begin() + delay + (long) x.size() };
 }
 
-/** Lleva la envolvente de nivel de `y` a la de `x` en ventanas de unos 30 ms. */
-inline void matchLevel (std::vector<float>& y, const std::vector<float>& x, double sr)
+/** Como hq(), pero estirando el tiempo según `map` en la misma pasada. `curve` y `timbres`, en tramas de salida. */
+inline std::vector<float> hqStretched (const std::vector<float>& x, double sr, const Contour& c, const std::vector<float>& pitch, const std::vector<float>& curve,
+                                       const std::vector<float>& timbres, const std::vector<double>& map, size_t outSize, const std::atomic<bool>* cancel)
 {
-    std::vector<float> a (x), b (y);
-    for (auto* v : { &a, &b })
+    const int step = 64;
+    const double hop = c.hop * sr;
+    HqShifter s;
+    s.prepare (sr, HqShifter::Quality::Short);
+    const int late = s.outputLead(), ahead = s.controlLead();
+    // En la salida `t` se calcula el bloque centrado en ella, así que la entrada va `ahead` por delante y lo que sale es de hace `late`.
+    auto input = [&] (long t) { return (long) std::llround (at (map, (double) t / hop) * hop) + ahead; };
+    std::vector<float> y (outSize, 0.0f), in;
+    float out[64];
+    const long warm = ((late + ahead) / step + 1) * step;
+    s.setVoice (0, true, 0.0f);
+    for (long t = -warm, from = input (t); t < (long) outSize + late && ! stopped (cancel); t += step)
     {
-        for (float& s : *v) s *= s;
-        for (int k = 0; k < 2; ++k) boxSmooth (*v, (int) (0.008 * sr));
+        const long to = std::max (from, input (t + step));
+        in.assign ((size_t) (to - from), 0.0f);
+        for (long i = std::max (0L, from); i < std::min ((long) x.size(), to); ++i) in[(size_t) (i - from)] = x[(size_t) i];
+        const double f = ((double) t + step / 2) / hop;
+        const float m = pitch[(size_t) std::clamp ((int) std::lround (at (map, f)), 0, (int) pitch.size() - 1)];
+        s.setVoice (0, true, at (curve, f));
+        s.setTimbre (0, at (timbres, f));
+        s.setF0Hint (m > 0.0f ? 440.0f * std::pow (2.0f, (m - 69.0f) / 12.0f) : 0.0f);
+        s.stretch (in.data(), (int) in.size(), out, step);
+        for (int i = 0; i < step; ++i)
+            if (const long k = t + i - late; k >= 0 && k < (long) outSize) y[(size_t) k] = out[i];
+        from = to;
     }
+    return y;
+}
+
+/** El original colocado según `map` (relativo a `x`) en trozos de 40 ms que se copian tal cual: exacto donde el tiempo va a velocidad
+    normal, que es donde se oye. La rejilla es la de la pista entera (`first` = muestra de salida del principio), para que dos cálculos
+    empalmen. */
+inline std::vector<float> relocated (const std::vector<float>& x, const std::vector<double>& map, double hop, size_t outSize, size_t first, double sr)
+{
+    const long half = std::lround (0.02 * sr);
+    std::vector<float> y (outSize, 0.0f);
+    for (long g = (long) first / half; g <= (long) (first + outSize) / half + 1; ++g)
+    {
+        const long centre = g * half - (long) first, shift = (long) std::floor (at (map, (double) centre / hop) * hop - (double) centre + 0.5 + 1.0e-6);
+        for (long i = std::max ({ 0L, centre - half, -shift }); i < std::min ({ (long) outSize, centre + half, (long) x.size() - shift }); ++i)
+            y[(size_t) i] += (float) (0.5 + 0.5 * std::cos (3.141592653589793 * (double) (i - centre) / (double) half)) * x[(size_t) (i + shift)];
+    }
+    return y;
+}
+
+/** Potencia de `x` en ventanas de unos 30 ms. */
+inline std::vector<float> powerOf (std::vector<float> x, double sr)
+{
+    for (float& s : x) s *= s;
+    for (int k = 0; k < 2; ++k) boxSmooth (x, (int) (0.008 * sr));
+    return x;
+}
+
+/** Lleva la envolvente de nivel de `y` a la potencia `a`, de powerOf(). */
+inline void matchLevel (std::vector<float>& y, std::vector<float> a, double sr)
+{
+    const auto b = powerOf (y, sr);
     for (size_t i = 0; i < y.size(); ++i) a[i] = std::clamp (std::sqrt ((a[i] + 1e-9f) / (b[i] + 1e-9f)), 0.25f, 4.0f);
     boxSmooth (a, (int) (0.004 * sr));
     for (size_t i = 0; i < y.size(); ++i) y[i] *= a[i];
@@ -298,9 +376,8 @@ inline std::vector<float> renderRange (const std::vector<float>& x, double sr, c
     }
 
     // Sonoro y presente (por encima del ruido de la pista).
-    std::vector<float> voiced (n), present (n), sorted (c.rms);
-    std::nth_element (sorted.begin(), sorted.begin() + (long) (n / 10), sorted.end());
-    const float floor = std::clamp (3.0f * sorted[n / 10], 0.001f, 0.01f);
+    std::vector<float> voiced (n), present (n);
+    const float floor = noiseFloor (c);
     for (size_t i = 0; i < n; ++i)
     {
         voiced[i] = pitch[i] > 0.0f ? 1.0f : 0.0f;
@@ -312,21 +389,52 @@ inline std::vector<float> renderRange (const std::vector<float>& x, double sr, c
     // Se calcula con 0,4 s de más a cada lado, para que los métodos lleguen ya en marcha.
     const size_t pad = (size_t) std::lround (0.4 / c.hop), f0 = (size_t) ((double) from / hop), f1 = (size_t) std::ceil ((double) to / hop);
     const size_t fa = f0 > pad ? f0 - pad : 0, fb = std::min (n, f1 + pad);
+    const bool moved = plan.map.size() == n;
     const size_t a = std::min (x.size(), (size_t) std::llround ((double) fa * hop)), b = fb >= n ? x.size() : std::min (x.size(), (size_t) std::llround ((double) fb * hop));
     auto part = [&] (const std::vector<float>& v) { return std::vector<float> (v.begin() + (long) fa, v.begin() + (long) fb); };
-    const std::vector<float> xs (x.begin() + (long) a, x.begin() + (long) b);
-    const auto ps = part (pitch), cs = part (curve);
+    // Trozo cantado que hace falta: el mismo, o el que diga el mapa.
+    size_t sa = fa, sb = fb;
+    std::vector<double> map;
+    if (moved)
+    {
+        sa = (size_t) std::clamp (std::floor (plan.map[fa]) - (double) pad, 0.0, (double) n - 1.0);
+        sb = (size_t) std::clamp (std::ceil (plan.map[fb - 1]) + (double) pad, (double) sa + 1.0, (double) n);
+        for (size_t i = fa; i < fb; ++i) map.push_back (plan.map[i] - (double) sa);
+    }
+    auto sampleOf = [&] (size_t frame) { return frame >= n ? x.size() : std::min (x.size(), (size_t) std::llround ((double) frame * hop)); };
+    std::vector<float> xs (x.begin() + (long) sampleOf (sa), x.begin() + (long) sampleOf (sb));
+    const std::vector<float> ps (pitch.begin() + (long) sa, pitch.begin() + (long) sb), cs = part (curve);
     std::vector<float> ts (fb - fa, o.timbre);
     if (plan.timbre.size() == n)
         for (size_t i = 0; i < ts.size(); ++i) ts[i] *= plan.timbre[fa + i];
 
-    auto y = o.method == Method::Psola ? detail::psola (xs, sr, c, ps, cs, ts, o.cancel) : detail::hq (xs, sr, c, ps, cs, ts, o.cancel);
+    auto y = o.method == Method::Psola ? detail::psola (xs, sr, c, ps, cs, ts, map, b - a, o.cancel)
+           : moved                     ? detail::hqStretched (xs, sr, c, ps, cs, ts, map, b - a, o.cancel)
+                                       : detail::hq (xs, sr, c, ps, cs, ts, o.cancel);
+    if (detail::stopped (o.cancel))
+        return std::vector<float> (to - from, 0.0f);
+    auto power = detail::powerOf (xs, sr);
+    if (moved)
+    {
+        std::vector<float> there (y.size());
+        for (size_t i = 0; i < there.size(); ++i)
+        {
+            const double s = detail::at (map, (double) i / hop) * hop;
+            there[i] = s < 0.0 || s > (double) power.size() - 1.0 ? 0.0f : detail::at (power, s);
+        }
+        power = std::move (there);
+        xs = detail::relocated (xs, map, hop, y.size(), a, sr);
+    }
     if (o.tone && ! detail::stopped (o.cancel))
     {
         if (tone.size() != (size_t) detail::toneTaps)
         {
             // Las notas con timbre propio no cuentan: igualarlas desharía el cambio.
-            auto plain = ps;
+            // Tampoco lo estirado: ahí el original recolocado no sirve de modelo.
+            auto plain = moved ? std::vector<float> (fb - fa, 0.0f) : ps;
+            if (moved)
+                for (size_t i = 8; i + 8 < plain.size(); ++i)
+                    if (std::abs (map[i + 8] - map[i - 8] - 16.0) < 1.0e-6) plain[i] = pitch[(size_t) std::clamp ((int) std::lround (plan.map[fa + i]), 0, (int) n - 1)];
             if (plan.timbre.size() == n)
                 for (size_t i = 0; i < plain.size(); ++i)
                     if (std::abs (plan.timbre[fa + i] - 1.0f) > 1.0e-4f) plain[i] = 0.0f;
@@ -336,11 +444,11 @@ inline std::vector<float> renderRange (const std::vector<float>& x, double sr, c
     }
     if (detail::stopped (o.cancel))
         return std::vector<float> (to - from, 0.0f);
-    detail::matchLevel (y, xs, sr);
+    detail::matchLevel (y, std::move (power), sr);
 
     for (size_t i = 0; i < y.size(); ++i)
     {
-        const double f = (double) (a + i) / hop;
+        const double f = moved ? detail::at (plan.map, (double) (a + i) / hop) : (double) (a + i) / hop;
         const float w = std::clamp (detail::at (voiced, f), 0.0f, 1.0f);
         y[i] = detail::at (present, f) * (std::sqrt (w) * y[i] + std::sqrt (1.0f - w) * xs[i]);
     }
@@ -359,10 +467,33 @@ inline std::vector<float> renderRange (const std::vector<float>& x, double sr, c
     una frase, tras 60 ms o más sin altura: ahí la voz es el original tal cual, también con la variación propia. */
 inline std::vector<std::pair<int, int>> changedPhrases (const Contour& c, const VoicePlan& was, const VoicePlan& now)
 {
-    const auto pitch = detail::filled (c);
-    const int n = (int) pitch.size(), gap = (int) std::lround (0.06 / c.hop);
+    const auto sung = detail::filled (c);
+    const int n = (int) sung.size(), gap = (int) std::lround (0.06 / c.hop);
     if (was.shift.size() != now.shift.size() || (int) now.shift.size() != n)
         return { { 0, n } };
+    // En tramas de salida: hay altura si la hay en alguno de los dos planes.
+    auto source = [] (const VoicePlan& p, int i) { return p.map.empty() ? (double) i : p.map[(size_t) i]; };
+    std::vector<float> pitch (sung);
+    if (! was.map.empty() || ! now.map.empty())
+        for (int i = 0; i < n; ++i)
+        {
+            auto there = [&] (const VoicePlan& p) { const int f = (int) std::lround (source (p, i)); return f >= 0 && f < n ? sung[(size_t) f] : 0.0f; };
+            pitch[(size_t) i] = std::max (there (was), there (now));
+        }
+    auto moves = [&] (int i) { return std::abs (source (was, i) - source (now, i)) > 1.0e-6; };
+    // Solo se corta donde el original suena igual en los dos planes, con lo que usa alrededor al recolocarse, o donde ambos callan.
+    const float floor = noiseFloor (c);
+    auto quiet = [&] (const VoicePlan& p, int i) { const int f = (int) std::lround (source (p, i)); return f < 0 || f >= n || c.rms[(size_t) f] <= floor; };
+    auto steady = [&] (int at) {
+        const int r = (int) std::lround (0.045 / c.hop);
+        bool same = true, silence = true;
+        for (int i = std::max (0, at - r); i <= std::min (n - 1, at + r) && (same || silence); ++i)
+        {
+            same = same && ! moves (i);
+            silence = silence && pitch[(size_t) i] <= 0.0f && quiet (was, i) && quiet (now, i);
+        }
+        return same || silence;
+    };
     auto value = [] (const std::vector<float>& v, int i) { return v.empty() ? 1.0f : v[(size_t) i]; };
     std::vector<std::pair<int, int>> out;
     int start = 0, silent = 0;
@@ -378,7 +509,7 @@ inline std::vector<std::pair<int, int>> changedPhrases (const Contour& c, const 
     };
     // Los 3 últimos del hueco ya son de la frase siguiente, así que se revisan con ella.
     auto differs = [&] (int i) {
-        return std::abs (value (was.gain, i) - value (now.gain, i)) > 1.0e-5f
+        return moves (i) || std::abs (value (was.gain, i) - value (now.gain, i)) > 1.0e-5f
             || (pitch[(size_t) i] > 0.0f && (std::abs (was.shift[(size_t) i] - now.shift[(size_t) i]) > 1.0e-4f
                                              || std::abs (value (was.timbre, i) - value (now.timbre, i)) > 1.0e-5f));
     };
@@ -387,11 +518,13 @@ inline std::vector<std::pair<int, int>> changedPhrases (const Contour& c, const 
     {
         if (pitch[(size_t) i] > 0.0f)
         {
-            if (silent >= gap)
+            int cut = i - 3;
+            while (silent >= gap && cut > i - silent && ! steady (cut)) --cut;
+            if (silent >= gap && cut > i - silent)
             {
-                for (; checked <= i - 3; ++checked) dirty = dirty || differs (checked);
-                close (i - 3);
-                dirty = differs (i - 3); // compartida: la interpolación llega a la trama siguiente
+                for (; checked <= cut; ++checked) dirty = dirty || (differs (checked) && ! (moves (checked) && steady (checked)));
+                close (cut);
+                dirty = differs (cut); // compartida: la interpolación llega a la trama siguiente
             }
             silent = 0;
         }
@@ -406,6 +539,6 @@ inline std::vector<std::pair<int, int>> changedPhrases (const Contour& c, const 
 inline std::vector<float> render (const std::vector<float>& x, double sr, const Contour& c, std::vector<float> curve, const RenderOptions& o = {})
 {
     std::vector<float> tone;
-    return renderRange (x, sr, c, { std::move (curve), {}, {} }, o, tone, 0, x.size());
+    return renderRange (x, sr, c, { std::move (curve), {}, {}, {} }, o, tone, 0, x.size());
 }
 }

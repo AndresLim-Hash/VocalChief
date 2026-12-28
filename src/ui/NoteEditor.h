@@ -34,13 +34,18 @@ public:
 
 private:
     using List = vc::TrackMode::NoteList;
-    enum class Drag { None, Pending, Move, Box };
+    using Edge = vc::track::Timeline::Edge;
+    enum class Drag { None, Pending, Move, Time, Box };
 
     void scrollBarMoved (juce::ScrollBar*, double start) override;
     void addSlider (juce::Slider&, double lo, double hi, double step, double middle, const char* suffix, std::function<void (vc::TrackMode::VoiceEdit&, float)>);
     void change (const std::function<void (vc::TrackMode::VoiceEdit&)>&); // en las notas elegidas y la capa a la vista
     void commit (List, bool keepSelection = true);
     void moveSelection (int semitones);
+    void moveTime (Edge, double seconds);
+    std::vector<double> mapShown() const;
+    vc::track::NoteTime timeShown (const vc::TrackMode::EditNote&) const; // en «Voz», solo si todas las armonías coinciden
+    Edge edgeAt (int index, float x) const;
     void cutAt (int index, double seconds);
     void joinSelection();
     void resetSelection();
@@ -79,6 +84,12 @@ private:
     Drag drag = Drag::None;
     juce::Point<float> dragFrom, dragNow;
     int dragShift = 0;
+    Edge dragEdge = Edge::Both;
+    double dragTime = 0.0;                 // segundos que caben de lo arrastrado
+    std::shared_ptr<const List> dragList;  // cómo estaba todo al empezar a mover en el tiempo; `list` es la vista previa
+    std::shared_ptr<const List> mappedList;
+    std::vector<double> map;               // mapa de tiempo de la capa a la vista
+    int mappedLayer = -1;
 
     std::array<juce::TextButton, 5> layers;
     juce::TextButton undoButton, redoButton, cutButton, joinButton, resetButton, closer, wider, muteButton;

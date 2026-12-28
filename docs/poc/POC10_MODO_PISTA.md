@@ -188,5 +188,30 @@ Al reabrir se calcula la voz entera y no por frases: cambia la fase, y el filtro
 
 Al cerrar, Live avisó de que no podía borrar su carpeta `Preferences\Undo`, en uso por otro proceso. Su registro tiene el mismo aviso el 23-12-2026: no viene de este modo. No se sabe qué proceso la retiene.
 
+## P4. Mover y alargar notas (0.10.0, 28-12-2026; faltan la escucha, Ableton y la prueba del usuario)
+Cada voz lleva un mapa de tiempo: qué trama cantada suena en cada trama de salida (`src/core/track/NoteTiming.h`).
+
+- Cede la parte sostenida de la nota y el silencio. Consonantes, ataques y finales van enteros o casi. La parte sostenida puede quedarse en la quinta parte o crecer hasta cuatro veces.
+- HQ cambia tono y duración en la misma pasada; PSOLA repite o salta ciclos.
+- Si entre dos notas no hay 40 ms de silencio, comparten borde.
+- El movimiento rápido de la altura se rehace a su velocidad. Con un vibrato sintético de 5,6 Hz: 5,6 al alargar un 35 % y al acortar un 30 %; sin esa corrección, 4,1 y 8,2.
+
+Seis voces de Vocadito, 8 s cada una, 3.ª arriba con HQ. Se cambian todas las notas de 180 ms o más (9 a 19 por voz), así que es más de lo que se hará al retocar. Afinación: distancia a lo pedido.
+
+| Caso | Afinación, mediana | Afinación, p95 | Nivel, p95 |
+|---|---|---|---|
+| Sin tocar | 2,3–6,4 cents | 13–50 cents | – |
+| Movidas 50 ms | 2,5–7,0 | 20–75 | 0,7–1,4 dB |
+| Alargadas un 35 % | 3,4–7,6 | 22–61 | 0,7–1,3 dB |
+| Acortadas un 30 % | 3,5–7,7 | 20–65 | 0,8–1,6 dB |
+
+El peor p95 es de la voz media 2, que ya es la peor sin tocar. PSOLA sigue mejor los movimientos rápidos (p95 de 13 a 44 cents), pero HQ fue el elegido en la P11; la escucha compara los dos al alargar.
+
+Recalcular solo la frase cambiada (20 retoques en 4 voces, HQ y PSOLA, con y sin variación): empalmes exactos y, como mucho, el 29 % del trozo de 12 s. En una canción de 4 min, retocar la altura de una nota sigue en 0,25 s.
+
+**Escucha a ciegas:** `poc_audio/ESCUCHAR_P12.html`, 8 filas con una versión sin tocar en cada una. Criterio: las cambiadas se califican de «Rara» como las que no se han tocado.
+
+**Límites:** «Incluir la voz original» no se mueve; una nota no puede salir de lo capturado; el temblor de volumen y timbre que acompaña al vibrato sí se estira con la nota.
+
 ## Sin probar todavía
-Mover tiempos, varias voces a la vez y la voz del propio usuario.
+Varias voces a la vez y la voz del propio usuario.

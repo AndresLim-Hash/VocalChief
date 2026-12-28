@@ -9,7 +9,48 @@ namespace
 constexpr char blobTag[8] = { 'V', 'C', 'P', 'I', 'S', 'T', 'A', '1' };
 struct BlobHeader { double start, scale; juce::int64 bytes; };
 constexpr char notesTag[8] = { 'V', 'C', 'N', 'O', 'T', 'A', 'S', '1' }; // detrás del audio; la 0.6.x lo ignora
+constexpr char timesTag[8] = { 'V', 'C', 'T', 'I', 'E', 'M', 'P', '1' }; // detrás de las notas y solo si hay tiempos movidos; antes de la 0.10 se ignora
 constexpr size_t noteBytes = 24 + 20 * (size_t) TrackMode::numVoices, maxHistory = 200;
+
+std::vector<track::Note> sungNotes (const TrackMode::NoteList& l)
+{
+    std::vector<track::Note> notes;
+    for (const auto& n : l) notes.push_back (n.sung);
+    return notes;
+}
+
+std::vector<track::NoteTime> timesOf (const TrackMode::NoteList& l, int voice)
+{
+    std::vector<track::NoteTime> t;
+    for (const auto& n : l) t.push_back (n.voice[(size_t) voice].time);
+    return t;
+}
+
+void setTimes (TrackMode::NoteList& l, int voice, const std::vector<track::NoteTime>& t)
+{
+    for (size_t i = 0; i < l.size(); ++i) l[i].voice[(size_t) voice].time = t[i];
+}
+
+bool anyTime (const TrackMode::NoteList& l)
+{
+    return std::any_of (l.begin(), l.end(), [] (const auto& n) {
+        return std::any_of (n.voice.begin(), n.voice.end(), [] (const auto& v) { return v.time != track::NoteTime(); });
+    });
+}
+
+/** Tiempos coherentes: bordes ligados iguales, sin solapes y dentro de lo que se puede estirar. */
+void settle (TrackMode::NoteList& l, const track::Contour& c)
+{
+    if (! anyTime (l))
+        return;
+    const track::Timeline line (c, sungNotes (l));
+    for (int v = 0; v < TrackMode::numVoices; ++v)
+    {
+        auto t = timesOf (l, v);
+        line.settle (t);
+        setTimes (l, v, t);
+    }
+}
 
 /** Retoques en segundos, para que no dependan del paso del análisis. */
 juce::MemoryBlock packNotes (const TrackMode::NoteList& list, double hop)
@@ -32,6 +73,16 @@ juce::MemoryBlock packNotes (const TrackMode::NoteList& list, double hop)
             o.writeFloat (v.timbre);
             o.writeInt (v.mute ? 1 : 0);
         }
+    }
+    if (anyTime (list))
+    {
+        o.write (timesTag, sizeof timesTag);
+        for (const auto& n : list)
+            for (const auto& v : n.voice)
+            {
+                o.writeFloat (v.time.on);
+                o.writeFloat (v.time.off);
+            }
     }
     o.flush();
     return b;
@@ -75,6 +126,19 @@ TrackMode::NoteList unpackNotes (const juce::MemoryBlock& b, const track::Contou
             v.mute = (in.readInt() & 1) != 0;
         }
         list.push_back (n);
+    }
+    char tag[sizeof timesTag] = {};
+    if (in.getNumBytesRemaining() >= (juce::int64) (sizeof tag + (size_t) count * TrackMode::numVoices * 8)
+        && in.read (tag, sizeof tag) == (int) sizeof tag && std::memcmp (tag, timesTag, sizeof tag) == 0)
+    {
+        const float most = (float) TrackMode::maxSeconds;
+        for (auto& n : list)
+            for (auto& v : n.voice)
+            {
+                v.time.on = within (in.readFloat(), -most, most, 0.0f);
+                v.time.off = within (in.readFloat(), -most, most, 0.0f);
+            }
+        settle (list, c);
     }
     return list;
 }
@@ -299,7 +363,10 @@ bool TrackMode::edit (NoteList next)
 {
     {
         const juce::ScopedLock sl (inputLock);
-        if (tune == nullptr || list == nullptr || clearRequested || next == *list)
+        if (tune == nullptr || list == nullptr || clearRequested)
+            return false;
+        settle (next, tune->contour);
+        if (next == *list)
             return false;
         past.push_back (list);
         if (past.size() > maxHistory) past.erase (past.begin());
@@ -363,6 +430,9 @@ bool TrackMode::cut (NoteList& l, const Score& s, int index, int frame)
     auto a = whole, b = whole;
     a.sung.last = frame - 1;
     b.sung.first = frame;
+    for (int v = 0; v < numVoices; ++v) // en una nota movida, el corte queda donde sonaba
+        if (const auto map = timeMap (l, s, v); ! map.empty())
+            a.voice[(size_t) v].time.off = b.voice[(size_t) v].time.on = (float) ((track::detail::outOf (map, frame) - frame) * s.contour.hop);
     for (auto* n : { &a, &b })
     {
         const float centre = track::centreOf (s.contour, n->sung.first, n->sung.last);
@@ -387,10 +457,49 @@ bool TrackMode::join (NoteList& l, const Score& s, int first, int last)
     auto n = l[(size_t) best];
     n.sung.first = l[(size_t) first].sung.first;
     n.sung.last = l[(size_t) last].sung.last;
+    for (size_t v = 0; v < (size_t) numVoices; ++v) n.voice[v].time = { l[(size_t) first].voice[v].time.on, l[(size_t) last].voice[v].time.off };
     if (const float centre = track::centreOf (s.contour, n.sung.first, n.sung.last); centre > 0.0f) n.sung.centre = centre;
     l.erase (l.begin() + first, l.begin() + last + 1);
     l.insert (l.begin() + first, n);
     return true;
+}
+
+double TrackMode::moveTime (NoteList& l, const Score& s, const std::set<int>& chosen, int voice, track::Timeline::Edge edge, double seconds)
+{
+    const track::Timeline line (s.contour, sungNotes (l));
+    // En todas las voces a la vez, manda la que menos sitio tenga.
+    for (int pass = 0; pass < 2; ++pass)
+        for (int v = 0; v < numVoices; ++v)
+            if (voice < 0 || v == voice)
+            {
+                auto t = timesOf (l, v);
+                seconds = line.move (t, chosen, edge, seconds);
+                if (pass == 1) setTimes (l, v, t);
+            }
+    return seconds;
+}
+
+void TrackMode::resetTime (NoteList& l, const Score& s, const std::set<int>& chosen, int voice)
+{
+    const track::Timeline line (s.contour, sungNotes (l));
+    for (int v = 0; v < numVoices; ++v)
+        for (int k : chosen)
+            if ((voice < 0 || v == voice) && juce::isPositiveAndBelow (k, (int) l.size()))
+            {
+                l[(size_t) k].voice[(size_t) v].time = {};
+                if (line.linked (k - 1)) l[(size_t) k - 1].voice[(size_t) v].time.off = 0.0f;
+                if (line.linked (k))     l[(size_t) k + 1].voice[(size_t) v].time.on = 0.0f;
+            }
+}
+
+std::vector<double> TrackMode::timeMap (const NoteList& l, const Score& s, int voice)
+{
+    auto t = timesOf (l, voice);
+    if (track::Timeline::still (t))
+        return {};
+    const track::Timeline line (s.contour, sungNotes (l));
+    line.settle (t);
+    return line.map (t);
 }
 
 void TrackMode::restore (const void* data, size_t size)
@@ -724,6 +833,25 @@ track::VoicePlan TrackMode::planFor (const Settings& s, const NoteList& l, int v
     };
     if (gains)   fill (p.gain, [] (const VoiceEdit& e) { return e.mute ? 0.0f : std::pow (10.0f, e.gain / 20.0f); });
     if (timbres) fill (p.timbre, [] (const VoiceEdit& e) { return std::pow (2.0f, e.timbre / 12.0f); });
+
+    p.map = timeMap (l, *tune, voice);
+    if (! p.map.empty())
+    {
+        // Todo pasa a tramas de salida, y el vibrato de las notas estiradas conserva su velocidad.
+        for (auto* curve : { &p.shift, &p.gain, &p.timbre })
+            if (! curve->empty())
+            {
+                auto there = *curve;
+                for (int i = 0; i < frames; ++i) there[(size_t) i] = track::detail::at (*curve, p.map[(size_t) i]);
+                *curve = std::move (there);
+            }
+        const auto extra = track::steadyMotion (contour, sung, p.map);
+        for (int i = 0, k = 0; i < frames; ++i)
+        {
+            while (k + 1 < (int) l.size() && p.map[(size_t) i] >= border[(size_t) k + 1]) ++k;
+            p.shift[(size_t) i] += goals[(size_t) k].keep * extra[(size_t) i];
+        }
+    }
     return p;
 }
 
@@ -754,9 +882,11 @@ void TrackMode::renderVoices (const Settings& s)
     auto sings = [&] (size_t v) { return s.voices[v].mode == VoiceMode::Fixed || s.voices[v].mode == VoiceMode::Diatonic; };
     for (const auto& n : *now)
     {
-        Span span { next->start + std::llround (n.sung.first * contour.hop * to), next->start + std::llround ((n.sung.last + 1) * contour.hop * to), n.sung.midi, {} };
-        for (size_t v = 0; v < (size_t) numVoices; ++v) span.note[v] = sings (v) && ! n.voice[v].mute ? noteFor (s, (int) v, n) : -1;
-        next->spans.push_back (span);
+        auto span = [&] (track::NoteTime t, int note) {
+            return Span { next->start + std::llround ((n.sung.first * contour.hop + t.on) * to), next->start + std::llround (((n.sung.last + 1) * contour.hop + t.off) * to), note };
+        };
+        next->spans[0].push_back (span ({}, n.sung.midi));
+        for (size_t v = 0; v < (size_t) numVoices; ++v) next->spans[v + 1].push_back (span (n.voice[v].time, sings (v) && ! n.voice[v].mute ? noteFor (s, (int) v, n) : -1));
     }
 
     std::atomic<int> left { 0 };
@@ -971,11 +1101,12 @@ bool TrackMode::process (const float* mono, float* const* out, int n, Position p
     if (! sound)
         return jump;
 
-    const auto it = std::upper_bound (r->spans.begin(), r->spans.end(), p.sample, [] (long long s, const Span& a) { return s < a.from; });
-    if (it != r->spans.begin() && p.sample < std::prev (it)->to)
+    for (size_t v = 0; v < r->spans.size(); ++v)
     {
-        nowLead = std::prev (it)->lead;
-        nowVoice = std::prev (it)->note;
+        const auto& spans = r->spans[v];
+        const auto it = std::upper_bound (spans.begin(), spans.end(), p.sample, [] (long long s, const Span& a) { return s < a.from; });
+        if (it != spans.begin() && p.sample < std::prev (it)->to)
+            (v == 0 ? nowLead : nowVoice[v - 1]) = std::prev (it)->note;
     }
 
     // ¿Sigue siendo la misma voz? Parecido entre lo que llega y lo capturado, cada medio segundo.

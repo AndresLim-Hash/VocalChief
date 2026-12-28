@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0] 28-12-2026: mover y alargar notas en Pista (P4, D-083)
+- En el editor de notas: arrastrar una nota a los lados la mueve; por un extremo, la alarga o la acorta. Las flechas izquierda y derecha la mueven 10 ms (50 con Mayús); con Ctrl, solo su final.
+- Las notas ligadas comparten borde: al mover el paso, una se alarga y la otra se acorta.
+- Consonantes, ataques y finales no se estiran, y el vibrato conserva su velocidad.
+- Los tiempos se guardan en el proyecto. Las versiones anteriores los ignoran y los pierden si vuelven a guardarlo.
+- Sin mover nada, el sonido es idéntico bit a bit al de la 0.9.0.
+- VcHostTests: 170 comprobaciones. Sin instalar ni probar en Ableton; escucha pendiente.
+
 ## [0.9.0] 28-12-2026: ayuda, guía e instalador, con MASTER LINK (D-082)
 - Botón «?»: visita guiada del modo elegido, ayuda de MASTER LINK, ayuda del editor de notas y guía en PDF.
 - Texto de ayuda al dejar el ratón sobre cualquier control.
