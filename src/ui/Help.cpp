@@ -18,6 +18,7 @@ void VocalChiefEditor::addTooltips()
     chordsButton.setTooltip (u8 ("Las voces en modo Diatónico se ajustan a los acordes: escritos, por MIDI, de Live o de oído."));
     arrange.box.setTooltip (u8 ("Por intervalos: cada voz en Diatónico sigue el suyo. Con un estilo, se reparten entre ellas las notas del acorde: H1 es la más aguda."));
     arrangeHeight.box.setTooltip (u8 ("Dónde van las voces del reparto: donde diga el estilo, o todas por encima o por debajo de la tuya."));
+    optionsButton.setTooltip (u8 ("Cuatro soluciones para cada acorde: segura, con color, abierta e independiente. Elige la que más te guste en cada uno."));
     reg.box.setTooltip (u8 ("Elige la más aguda que cubra tu voz: cuanto más aguda, antes llegan las armonías. Cambia al parar la canción."));
     midiMode.box.setTooltip (u8 ("Para las voces en modo MIDI. Un canal por altura: la nota más aguda va a la primera voz. "
                                  "Canales 1-4: cada canal lleva una voz."));
@@ -72,6 +73,7 @@ void VocalChiefEditor::helpMenu()
     m.addItem (2, "Ableton Live y MASTER LINK");
     m.addItem (3, "Editor de notas", noteEditor.isVisible());
     m.addItem (6, "Acordes");
+    m.addItem (7, "Alternativas A-D");
     m.addSeparator();
     m.addItem (4, u8 ("Guía (PDF)"), manual() != juce::File());
     m.addSeparator();
@@ -80,6 +82,7 @@ void VocalChiefEditor::helpMenu()
         if (w == nullptr) return;
         if (r >= 1 && r <= 3) w->showHelp (r == 1 ? Topic::Tour : r == 2 ? Topic::Live : Topic::Notes);
         if (r == 6) w->showHelp (Topic::Chords);
+        if (r == 7) w->showHelp (Topic::Options);
         if (r == 4) manual().startAsProcess();
     });
 }
@@ -88,6 +91,8 @@ void VocalChiefEditor::showHelp (Topic topic)
 {
     if (topic != Topic::Notes && noteEditor.isVisible())
         showNotes (false);
+    if ((topic == Topic::Options) != options.isVisible())
+        showOptions (topic == Topic::Options);
     if ((topic == Topic::Chords) != chords.isVisible())
         showChords (topic == Topic::Chords);
     guide.start (steps (topic), topic == Topic::Tour ? "Visita" : "Ayuda", topic == Topic::Live ? Theme::good : Theme::accent);
@@ -121,6 +126,24 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
             step ("CORREGIR", "Escribir lo recibido los pasa a texto para que cambies los que no estén bien.", [this] { return chords.toolsArea() + chords.getPosition(); },
                   "", "De oído se equivoca más que por MIDI: conviene revisarlo.")
         };
+    if (topic == Topic::Options)
+    {
+        const auto at = [this] (R (OptionsPanel::*area)() const) { return [this, area] { return (options.*area)() + options.getPosition(); }; };
+        std::vector<Guide::Step> s;
+        s.push_back (step ("EL ACORDE", tracking ? "Los acordes de la voz. En azul y con su letra, los que ya has fijado." : "Los acordes de tu progresión y el que suena ahora, con la letra que tengan puesta.", at (&OptionsPanel::songArea),
+                           "Pulsa uno para verlo.", "Con «Seguir la canción», enseña siempre el que suena."));
+        s.push_back (step ("CUATRO SOLUCIONES", tracking ? "A, segura; B, con más color; C, abierta; D, independiente. Al pulsar una, queda fijada en ese acorde y lo demás se ajusta alrededor."
+                                                         : "A, segura; B, con más color; C, abierta; D, independiente. La que pulses vale para cada vez que suene ese acorde.", at (&OptionsPanel::cardsArea),
+                           tracking ? "Pulsa B mientras suena la canción: no hace falta parar." : "Pulsa B mientras cantas."));
+        if (tracking)
+        {
+            s.push_back (step ("OTRAS, SOLTAR, REPETIR", "Busca cuatro soluciones más, devuelve el acorde al estilo o lleva tu elección a los demás acordes iguales.", at (&OptionsPanel::toolsArea),
+                               "", "Nunca cambian lo que ya habías fijado en otro acorde."));
+            s.push_back (step ("FAVORITAS", "Cuatro huecos para guardar el estilo y todas tus elecciones, y comparar versiones enteras.", at (&OptionsPanel::favouritesArea),
+                               "", "Se guardan con el proyecto."));
+        }
+        return s;
+    }
     if (topic == Topic::Notes)
         return {
             step ("QUÉ NOTAS VES", "Voz enseña lo que has cantado; H1 a H4, lo que canta cada armonía.", zone ({ 20, 64, 236, 26 }),

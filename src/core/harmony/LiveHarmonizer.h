@@ -8,9 +8,27 @@
 
 namespace vc::harmony
 {
+/** Tipo de acorde: raíz y familia, sin tensiones ni bajo. */
+constexpr int chordKinds = 12 * 9;
+inline int chordKind (const Chord& c) noexcept { return c.root * 9 + (int) c.family(); }
+/** El acorde más sencillo de ese tipo, para nombrarlo. */
+inline Chord chordOfKind (int kind) noexcept
+{
+    Chord c;
+    c.root = c.bass = kind / 9;
+    const auto f = (ChordFamily) (kind % 9);
+    if (f == ChordFamily::Sus) c.sus = 5;
+    else if (f != ChordFamily::Power) c.third = f == ChordFamily::Major || f == ChordFamily::Dominant || f == ChordFamily::Aug ? 4 : 3;
+    c.fifth = f == ChordFamily::Aug ? 8 : f == ChordFamily::Dim || f == ChordFamily::HalfDim ? 6 : 7;
+    if (f == ChordFamily::Dominant || f == ChordFamily::HalfDim) c.seventh = 10;
+    return c;
+}
+
 class LiveHarmonizer
 {
 public:
+    LiveHarmonizer() { altByChord.fill ((int8_t) -1); }
+
     void prepare (StyleId s, int nVoices, Tessitura t, Scale sc, Height height = Height::Style, int topNote = 88)
     {
         style = makeStyle (s);
@@ -19,7 +37,6 @@ public:
         top = topNote;
         tess = t;
         scale = sc;
-        altByChord.fill ((int8_t) -1);
         reset();
     }
 
@@ -31,6 +48,8 @@ public:
         lastEvaluated = 0;
     }
 
+    /** La próxima decisión no parte de lo que suena: una alternativa recién elegida da siempre las mismas notas. */
+    void startAgain() noexcept { current = {}; }
     void setScale (const Scale& s) noexcept { scale = s; }
     void setDefaultAlternative (Alt a) noexcept { defaultAlt = a; }
 
@@ -38,8 +57,18 @@ public:
     void setAlternativeForChord (const Chord& c, Alt a) noexcept
     {
         if (c.valid())
-            altByChord[(size_t) chordKey (c)] = (int8_t) a;
+            altByChord[(size_t) chordKind (c)] = (int8_t) a;
     }
+    /** Lo mismo por su número; `a` = -1: la de siempre. Devuelve true si es el acorde que suena y su alternativa cambia. */
+    bool setAlternative (int kind, int a) noexcept
+    {
+        auto& was = altByChord[(size_t) kind];
+        const bool now = chord.valid() && chordKind (chord) == kind && (was >= 0 ? was : (int) defaultAlt) != (a >= 0 ? a : (int) defaultAlt);
+        was = (int8_t) a;
+        return now;
+    }
+    /** El tipo del acorde con el que se ha decidido; -1 si no hay. */
+    int kind() const noexcept { return chord.valid() && ! current.empty() ? chordKind (chord) : -1; }
 
     /** Nuevo acorde (de cualquier fuente). Devuelve true si cambió el voicing. */
     bool setChord (const Chord& c) noexcept
@@ -78,13 +107,11 @@ public:
     int candidatesEvaluated() const noexcept { return lastEvaluated; }
     Alt activeAlternative() const noexcept
     {
-        const int a = chord.valid() ? altByChord[(size_t) chordKey (chord)] : -1;
+        const int a = chord.valid() ? altByChord[(size_t) chordKind (chord)] : -1;
         return a >= 0 ? (Alt) a : defaultAlt;
     }
 
 private:
-    static int chordKey (const Chord& c) noexcept { return c.root * 9 + (int) c.family(); }
-
     bool decide (int lead, bool chordChanged) noexcept
     {
         const int prevLead = currentLead;
@@ -145,6 +172,6 @@ private:
     int currentLead = -1;
     int lastEvaluated = 0, top = 88;
     Alt defaultAlt = Alt::A;
-    std::array<int8_t, 12 * 9> altByChord {};
+    std::array<int8_t, chordKinds> altByChord;
 };
 }

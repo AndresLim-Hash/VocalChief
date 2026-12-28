@@ -38,6 +38,7 @@ struct Telemetry
     std::atomic<long long> sample { 0 };                 // posición de la canción, en muestras
     std::atomic<int> maxBlockSeen { 0 }, latencyApplied { 0 };
     std::atomic<bool> latencyPending { false };
+    std::atomic<int> arrangedKind { -1 };                // LIVE: tipo del acorde que se están repartiendo las voces
     std::atomic<long long> blocks { 0 };
 };
 }
@@ -95,6 +96,8 @@ public:
     vc::harmony::Scale scaleInUse() const noexcept;
     /** El La4 con el que se decide qué nota se canta en LIVE: el del proyecto con «Tonalidad de Live»; si no, 440. */
     float tuningInUse() const noexcept;
+    /** Cómo llama Live a la última escala recibida. */
+    juce::String liveScaleName() const { const juce::ScopedLock sl (nameLock); return heldScaleName; }
     /** Recoge la afinación del proyecto. Hilo de mensajes (lo llama el temporizador). */
     void updateTuning();
     /** La escala de Live en la forma que usa la armonía. Los intervalos (3ª, 5ª...) son de escalas de 7 notas: las demás
@@ -104,6 +107,10 @@ public:
     //== Reparto (Etapa 7): las voces en Diatónico se reparten el acorde con un estilo. -1: cada una sigue su intervalo.
     int arrangeStyle() const noexcept { return juce::jlimit (0, (int) vc::harmony::StyleId::Count, juce::roundToInt (arrangeParam->load())) - 1; }
     vc::harmony::Height arrangeHeight() const noexcept { return (vc::harmony::Height) juce::jlimit (0, 2, juce::roundToInt (heightParam->load())); }
+
+    //== Alternativas en LIVE (Etapa 8): una por tipo de acorde, para cada vez que suene. -1: la A.
+    int liveAlternative (int kind) const noexcept { return liveAlternatives[(size_t) kind].load(); }
+    void setLiveAlternative (int kind, int alt);         // hilo de mensajes
 
     //== Acordes (Etapa 6): las voces diatónicas eligen con ellos la especie de su intervalo.
     vc::ChordSource chordSource() const noexcept { return (vc::ChordSource) juce::jlimit (0, 5, juce::roundToInt (chordsParam->load())); }
@@ -132,8 +139,11 @@ private:
     long long clock = 0;                                 // muestras procesadas: los 30 ms de margen valen también parado
     struct { bool open = false; double fromBeat = 0.0, toBeat = 0.0, fromSeconds = 0.0, toSeconds = 0.0; vc::harmony::Chord live, heard; bool hasLive = false, hasHeard = false; } told; // lo que falta por contar a `harmony`
     mutable std::atomic<int> heldKey { 0 };              // última escala de Live: 1 | modo << 1 | tónica << 4 | máscara << 8; 0 = ninguna
+    mutable juce::CriticalSection nameLock;
+    juce::String heldScaleName;                          // cómo llama Live a esa escala; nunca desde el audio
     std::atomic<float> heldTuning { 440.0f };            // último La4 de Live, en Hz
     static bool saneTuning (float a4) noexcept { return a4 > 300.0f && a4 < 630.0f; }
+    std::array<std::atomic<int8_t>, vc::harmony::chordKinds> liveAlternatives;
     void timerCallback() override;
     vc::TrackMode::Settings trackSettings() const;
     struct Setup { int reg = 1; bool align = false; };

@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <utility>
 
 namespace vc
 {
@@ -103,6 +105,18 @@ public:
     }
     /** Con un acorde válido, las voces diatónicas toman de él la especie de su intervalo (modo cromático de D-055). */
     void setChord (const harmony::Chord& c) noexcept { chord = c; }
+    /** Alternativa A-D para cada tipo de acorde del reparto; -1: la A. */
+    void setAlternatives (const std::array<std::atomic<int8_t>, harmony::chordKinds>& wanted) noexcept
+    {
+        for (int k = 0; k < harmony::chordKinds; ++k)
+            if (const int a = wanted[(size_t) k].load (std::memory_order_relaxed); a != alternatives[(size_t) k])
+            {
+                alternatives[(size_t) k] = (int8_t) a;
+                if (harmonizer.setAlternative (k, a)) rethink = retarget = true;
+            }
+    }
+    /** El tipo de acorde con el que se reparten ahora las voces; -1 si no se reparten. */
+    int arrangedKind() const noexcept { return arrangeStyle >= 0 && arranged > 0 ? harmonizer.kind() : -1; }
     /** Reparto (RF-HAR-01): las voces en Diatónico se reparten las notas del acorde con un estilo, en vez de seguir cada una
         su intervalo. Sin acorde se deduce de la escala. `style` < 0: apagado. */
     void setArrange (int style, harmony::Height height) noexcept
@@ -320,7 +334,8 @@ private:
             n += v.setup.mode == VoiceMode::Diatonic;
         if (arrangeStyle < 0 || n == 0 || lead < 0)
             return;
-        bool again = false;
+        bool again = std::exchange (rethink, false);
+        if (again) harmonizer.startAgain();
         if (n != arranged)
         {
             harmonizer.prepare ((harmony::StyleId) arrangeStyle, n, { 36, highestNote }, scale, arrangeHeight, highestNote);
@@ -399,7 +414,8 @@ private:
     harmony::Scale arrangedScale;
     harmony::Height arrangeHeight = harmony::Height::Style;
     int arrangeStyle = -1, arranged = 0; // `arranged`: voces con que se preparó; 0 = hay que prepararlo
-    bool decided = false;
+    bool decided = false, rethink = false; // `rethink`: ha cambiado la alternativa del acorde que suena
+    std::array<int8_t, harmony::chordKinds> alternatives = [] { std::array<int8_t, harmony::chordKinds> a; a.fill ((int8_t) -1); return a; }();
     std::array<VoiceState, numVoices> voices {};
     std::array<float, numVoices> detune {}, slow {}, fast {};
     static constexpr float timbres[numVoices] = { 1.05f, 0.95f, 0.94f, 1.04f };

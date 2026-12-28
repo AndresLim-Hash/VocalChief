@@ -99,6 +99,7 @@ VocalChiefProcessor::VocalChiefProcessor()
     latchParam = get ("chordLatch");
     arrangeParam = get ("arrange");
     heightParam = get ("arrangeHeight");
+    for (auto& a : liveAlternatives) a = (int8_t) -1;
     for (int v = 0; v < vc::numVoices; ++v)
     {
         const juce::String id = "h" + juce::String (v + 1);
@@ -187,6 +188,11 @@ void VocalChiefProcessor::updateTuning()
     if (! link->alive()) return;                          // sin señal sigue la última, como la escala
     const auto a4 = (float) link->info().a4;              // 0: afinación sin 12 notas, que no tiene un La
     heldTuning = saneTuning (a4) ? a4 : 440.0f;
+    if (const auto name = juce::String::fromUTF8 (link->info().scaleName.c_str()); name.isNotEmpty())
+    {
+        const juce::ScopedLock sl (nameLock);
+        heldScaleName = name;
+    }
 }
 
 VocalChiefProcessor::LiveKey VocalChiefProcessor::liveKeyStatus() const noexcept
@@ -253,6 +259,12 @@ void VocalChiefProcessor::timerCallback()
     updateHarmony();
     if (track.takeChanged()) // la voz capturada no es un parámetro: hay que decirle al host que el proyecto ha cambiado
         updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
+}
+
+void VocalChiefProcessor::setLiveAlternative (int kind, int alt)
+{
+    if (liveAlternatives[(size_t) kind].exchange ((int8_t) alt) != alt)
+        updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); // no es un parámetro: hay que decírselo al host
 }
 
 void VocalChiefProcessor::updateHarmony()
@@ -552,6 +564,7 @@ void VocalChiefProcessor::readParameters (bool bypassed)
     engine.setGlide (glideParam->load());
     engine.setScale (scaleInUse());
     engine.setArrange (arrangeStyle(), arrangeHeight());
+    engine.setAlternatives (liveAlternatives);
     engine.setTuning (12.0f * std::log2 (tuningInUse() / 440.0f));
     const auto wantedChords = chordSource();
     liveThere = (wantedChords == vc::ChordSource::Live || wantedChords == vc::ChordSource::Best) && telemetry.playing.load() && link->alive();
@@ -754,6 +767,7 @@ void VocalChiefProcessor::process (juce::AudioBuffer<float>& buffer, juce::MidiB
         telemetry.voiceNote[v] = tracking ? track.voiceNote (v) : engine.voiceNote (v);
     if (tracking)
         telemetry.leadNote = track.leadNote();
+    telemetry.arrangedKind = tracking ? -1 : engine.arrangedKind();
 }
 
 void VocalChiefProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -770,6 +784,12 @@ void VocalChiefProcessor::getStateInformation (juce::MemoryBlock& dest)
     juce::ignoreUnused (liveKey()); // pone al día heldKey
     tree.setProperty ("liveKey", heldKey.load(), nullptr);
     tree.setProperty ("liveTuning", heldTuning.load(), nullptr);
+    tree.setProperty ("liveScaleName", liveScaleName(), nullptr);
+    juce::StringArray chosen;
+    for (int k = 0; k < vc::harmony::chordKinds; ++k)
+        if (const int a = liveAlternative (k); a >= 0) chosen.add (juce::String (k) + ":" + juce::String (a));
+    if (chosen.isEmpty()) tree.removeProperty ("alternatives", nullptr);
+    else                  tree.setProperty ("alternatives", chosen.joinIntoString (" "), nullptr);
     // JUCE deja sin valor los parámetros que siguen en el de fábrica: se escriben todos, para que cambiar un valor de
     // fábrica en otra versión no altere los proyectos guardados (KI-021).
     for (auto child : tree)
@@ -792,6 +812,16 @@ void VocalChiefProcessor::setStateInformation (const void* data, int size)
             heldKey = sane ? live : 0;
             const auto a4 = (float) xml->getDoubleAttribute ("liveTuning", 440.0);
             heldTuning = saneTuning (a4) ? a4 : 440.0f;
+            {
+                const juce::ScopedLock sl (nameLock);
+                heldScaleName = xml->getStringAttribute ("liveScaleName").substring (0, 60);
+            }
+            std::array<int, vc::harmony::chordKinds> chosen;
+            chosen.fill (-1);
+            for (const auto& item : juce::StringArray::fromTokens (xml->getStringAttribute ("alternatives"), " ", ""))
+                if (const int k = item.upToFirstOccurrenceOf (":", false, false).getIntValue(), a = item.fromFirstOccurrenceOf (":", false, false).getIntValue();
+                    item.containsChar (':') && k >= 0 && k < vc::harmony::chordKinds && a >= 0 && a < 4) chosen[(size_t) k] = a;
+            for (size_t k = 0; k < chosen.size(); ++k) liveAlternatives[k] = (int8_t) chosen[k];
             auto tree = juce::ValueTree::fromXml (*xml);
             const auto book = tree.getChildWithName (vc::HarmonyBook::treeType);
             tree.removeChild (book, nullptr);

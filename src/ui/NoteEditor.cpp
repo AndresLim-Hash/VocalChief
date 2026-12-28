@@ -403,7 +403,9 @@ void NoteEditor::resetSelection()
         return;
     if (chosen.empty())
     {
-        commit (score->automatic, false);
+        auto all = score->automatic;
+        Track::setPicks (all, Track::picksOf (*list)); // las alternativas elegidas no son retoques de notas
+        commit (std::move (all), false);
         return;
     }
     auto next = *list;
@@ -418,7 +420,7 @@ void NoteEditor::resetSelection()
         n.sung.midi = juce::roundToInt (n.sung.centre - score->tuning);
         n.corrected = false;
         for (const auto& a : score->automatic) // sin cortes ni uniones, la nota original exacta
-            if (a.sung.first == n.sung.first && a.sung.last == n.sung.last) n = a;
+            if (a.sung.first == n.sung.first && a.sung.last == n.sung.last) { const auto picks = n.picks; n = a; n.picks = picks; }
     }
     commit (std::move (next));
 }

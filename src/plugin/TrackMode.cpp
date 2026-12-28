@@ -10,6 +10,7 @@ constexpr char blobTag[8] = { 'V', 'C', 'P', 'I', 'S', 'T', 'A', '1' };
 struct BlobHeader { double start, scale; juce::int64 bytes; };
 constexpr char notesTag[8] = { 'V', 'C', 'N', 'O', 'T', 'A', 'S', '1' }; // detrás del audio; la 0.6.x lo ignora
 constexpr char timesTag[8] = { 'V', 'C', 'T', 'I', 'E', 'M', 'P', '1' }; // detrás de las notas y solo si hay tiempos movidos; antes de la 0.10 se ignora
+constexpr char picksTag[8] = { 'V', 'C', 'E', 'L', 'I', 'G', 'E', '1' }; // al final y solo si hay alternativas elegidas o favoritas; antes de la 0.13 se ignora
 constexpr size_t noteBytes = 24 + 20 * (size_t) TrackMode::numVoices, maxHistory = 200;
 
 std::vector<track::Note> sungNotes (const TrackMode::NoteList& l)
@@ -52,8 +53,55 @@ void settle (TrackMode::NoteList& l, const track::Contour& c)
     }
 }
 
+using Favourites = std::array<std::shared_ptr<const TrackMode::Favourite>, (size_t) TrackMode::numFavourites>;
+constexpr int pickBytes = 56, maxPicks = 100000;
+
+void writePicks (juce::OutputStream& o, const std::vector<TrackMode::Pick>& picks, double hop)
+{
+    o.writeInt ((int) picks.size());
+    for (const auto& p : picks)
+    {
+        o.writeDouble (p.first * hop);
+        o.writeDouble ((p.last + 1) * hop);
+        for (int x : { p.lead, p.alt, p.count, p.chord.root, p.chord.bass }) o.writeInt (x);
+        for (int x : { p.chord.third, p.chord.fifth, p.chord.seventh, p.chord.sus }) o.writeByte ((char) x);
+        o.writeInt ((int) p.chord.tensions);
+        for (auto x : p.v.n) o.writeByte ((char) x);
+        o.writeInt (0);
+        o.writeInt (0);
+    }
+}
+
+/** false si los datos no son válidos. */
+bool readPicks (juce::InputStream& in, std::vector<TrackMode::Pick>& picks, const track::Contour& c)
+{
+    const int count = in.readInt(), frames = (int) c.pitch.size();
+    if (count < 0 || count > maxPicks || in.getNumBytesRemaining() < (juce::int64) count * pickBytes)
+        return false;
+    for (int i = 0; i < count; ++i)
+    {
+        TrackMode::Pick p;
+        const double from = in.readDouble() / c.hop, to = in.readDouble() / c.hop;
+        for (int* x : { &p.lead, &p.alt, &p.count, &p.chord.root, &p.chord.bass }) *x = in.readInt();
+        for (int* x : { &p.chord.third, &p.chord.fifth, &p.chord.seventh, &p.chord.sus }) *x = (int) (signed char) in.readByte();
+        p.chord.tensions = (harmony::PcMask) (in.readInt() & 0xfff);
+        for (auto& x : p.v.n) x = (int8_t) in.readByte();
+        in.readInt();
+        in.readInt();
+        if (! std::isfinite (from) || ! std::isfinite (to) || from < -0.5 || to > frames + 1.0 || to <= from)
+            return false;
+        p.first = juce::roundToInt (from);
+        p.last = std::min (juce::roundToInt (to), frames) - 1;
+        bool good = p.last >= p.first && p.lead >= 0 && p.lead < 128 && p.alt >= 0 && p.alt < 4 && p.count >= 1 && p.count <= TrackMode::numVoices && p.chord.root >= 0 && p.chord.root < 12 && p.chord.bass >= -1 && p.chord.bass < 12;
+        for (int x : { p.chord.third, p.chord.fifth, p.chord.seventh, p.chord.sus }) good = good && x >= -1 && x < 12;
+        for (int v = 0; v < TrackMode::numVoices; ++v) good = good && (v < p.count ? p.v.n[(size_t) v] >= 0 : p.v.n[(size_t) v] == -1);
+        if (good) picks.push_back (p);
+    }
+    return true;
+}
+
 /** Retoques en segundos, para que no dependan del paso del análisis. */
-juce::MemoryBlock packNotes (const TrackMode::NoteList& list, double hop)
+juce::MemoryBlock packNotes (const TrackMode::NoteList& list, const Favourites& favourites, double hop)
 {
     juce::MemoryBlock b;
     juce::MemoryOutputStream o (b, false);
@@ -84,6 +132,20 @@ juce::MemoryBlock packNotes (const TrackMode::NoteList& list, double hop)
                 o.writeFloat (v.time.off);
             }
     }
+    const auto picks = TrackMode::picksOf (list);
+    if (! picks.empty() || std::any_of (favourites.begin(), favourites.end(), [] (const auto& f) { return f != nullptr; }))
+    {
+        o.write (picksTag, sizeof picksTag);
+        writePicks (o, picks, hop);
+        for (const auto& f : favourites)
+        {
+            o.writeInt (f != nullptr ? 1 : 0);
+            if (f == nullptr) continue;
+            o.writeInt (f->style);
+            o.writeInt (f->height);
+            writePicks (o, f->picks, hop);
+        }
+    }
     o.flush();
     return b;
 }
@@ -91,8 +153,9 @@ juce::MemoryBlock packNotes (const TrackMode::NoteList& list, double hop)
 float within (float v, float lo, float hi, float otherwise) { return std::isfinite (v) ? juce::jlimit (lo, hi, v) : otherwise; }
 
 /** Vacía si los datos no son válidos o no encajan con el audio. */
-TrackMode::NoteList unpackNotes (const juce::MemoryBlock& b, const track::Contour& c)
+TrackMode::NoteList unpackNotes (const juce::MemoryBlock& b, const track::Contour& c, Favourites& favourites)
 {
+    favourites = {};
     TrackMode::NoteList list;
     if (b.getSize() < sizeof notesTag + 4 || std::memcmp (b.getData(), notesTag, sizeof notesTag) != 0)
         return list;
@@ -127,9 +190,15 @@ TrackMode::NoteList unpackNotes (const juce::MemoryBlock& b, const track::Contou
         }
         list.push_back (n);
     }
-    char tag[sizeof timesTag] = {};
-    if (in.getNumBytesRemaining() >= (juce::int64) (sizeof tag + (size_t) count * TrackMode::numVoices * 8)
-        && in.read (tag, sizeof tag) == (int) sizeof tag && std::memcmp (tag, timesTag, sizeof tag) == 0)
+    const auto next = [&in] (const char (&wanted)[8]) {
+        char tag[8] = {};
+        const auto at = in.getPosition();
+        if (in.read (tag, sizeof tag) == (int) sizeof tag && std::memcmp (tag, wanted, sizeof tag) == 0)
+            return true;
+        in.setPosition (at);
+        return false;
+    };
+    if (in.getNumBytesRemaining() >= (juce::int64) (8 + (size_t) count * TrackMode::numVoices * 8) && next (timesTag))
     {
         const float most = (float) TrackMode::maxSeconds;
         for (auto& n : list)
@@ -139,6 +208,20 @@ TrackMode::NoteList unpackNotes (const juce::MemoryBlock& b, const track::Contou
                 v.time.off = within (in.readFloat(), -most, most, 0.0f);
             }
         settle (list, c);
+    }
+    if (std::vector<TrackMode::Pick> picks; next (picksTag) && readPicks (in, picks, c))
+    {
+        TrackMode::setPicks (list, picks);
+        for (auto& f : favourites)
+        {
+            if (in.getNumBytesRemaining() < 4) break;
+            if (in.readInt() != 1) continue;
+            auto one = std::make_shared<TrackMode::Favourite>();
+            one->style = juce::jlimit (-1, (int) harmony::StyleId::Count - 1, in.readInt());
+            one->height = juce::jlimit (0, 2, in.readInt());
+            if (! readPicks (in, one->picks, c)) break;
+            f = one;
+        }
     }
     return list;
 }
@@ -324,9 +407,9 @@ void TrackMode::save (juce::MemoryBlock& dest) const
     dest.append (savedAudio->getData(), savedAudio->getSize());
     if (tune == nullptr || list == nullptr)
         dest.append (storedNotes.getData(), storedNotes.getSize()); // aún sin analizar: tal como llegaron
-    else if (*list != tune->automatic)
+    else if (*list != tune->automatic || hasFavourites())
     {
-        const auto packed = packNotes (*list, tune->contour.hop);
+        const auto packed = packNotes (*list, favourites, tune->contour.hop);
         dest.append (packed.getData(), packed.getSize());
     }
 }
@@ -395,9 +478,30 @@ void TrackMode::travel (std::vector<std::shared_ptr<const NoteList>>& from, std:
 void TrackMode::undo() { travel (past, future); }
 void TrackMode::redo() { travel (future, past); }
 
+bool TrackMode::hasFavourites() const { return std::any_of (favourites.begin(), favourites.end(), [] (const auto& f) { return f != nullptr; }); }
+
+std::shared_ptr<const TrackMode::Favourite> TrackMode::favourite (int slot) const
+{
+    const juce::ScopedLock sl (inputLock);
+    return favourites[(size_t) slot];
+}
+
+void TrackMode::setFavourite (int slot, std::shared_ptr<const Favourite> f)
+{
+    {
+        const juce::ScopedLock sl (inputLock);
+        if (tune == nullptr || list == nullptr || clearRequested)
+            return;
+        favourites[(size_t) slot] = std::move (f);
+    }
+    changed = true;
+}
+
+TrackMode::NoteList TrackMode::readStored() { return unpackNotes (storedNotes, tune->contour, favourites); }
+
 void TrackMode::useStoredNotes()
 {
-    auto l = unpackNotes (storedNotes, tune->contour);
+    auto l = readStored();
     storedNotes.reset();
     past.clear();
     future.clear();
@@ -481,17 +585,19 @@ std::shared_ptr<const TrackMode::Arranged> TrackMode::arrange (const Settings& s
     a->scale = s.scale;
     a->harmony = s.harmony;
     a->start = s.start;
-    for (const auto& n : l) a->notes.push_back ({ n.sung.first, n.sung.last, n.sung.midi });
+    for (const auto& n : l) a->notes.push_back ({ n.sung.first, n.sung.last, n.sung.midi, n.picks });
     if (const auto& o = s.arranged; o != nullptr && o->style == a->style && o->count == count && o->height == a->height && o->scale == a->scale
                                     && o->harmony == a->harmony && o->start == a->start && o->notes == a->notes)
         return o;
 
     const double hop = score.contour.hop;
     const auto when = [&] (int frame) { return s.start + frame * hop; };
-    std::vector<harmony::LeadEvent> events;
-    std::vector<harmony::ChordEvent> chords;
+    auto& events = a->leads;
+    auto& chords = a->chords;
+    std::vector<harmony::Voicing> fixed;
     harmony::Chord implied;
-    harmony::ArrangerConfig cfg;
+    auto& cfg = a->config;
+    size_t used = 0, saved = 0;
     cfg.tessitura = { 127, 0 };
     for (const auto& n : a->notes)
     {
@@ -523,7 +629,29 @@ std::shared_ptr<const TrackMode::Arranged> TrackMode::arrange (const Settings& s
             ++chords.back().count;
             events.push_back ({ when (p.first), (p.last - p.first + 1) * hop, n.midi, (int) chords.size() - 1, false });
             a->events.push_back ({ p.first, p.last, {} });
+
+            // La alternativa elegida para esta nota y este acorde, si la hay y aún encaja.
+            const Pick* pick = nullptr;
+            for (const auto& q : n.picks)
+                if (q.lead == n.midi && q.count == count && q.chord == chord
+                    && 2 * (std::min (p.last, q.last) - std::max (p.first, q.first) + 1) > std::max (p.last - p.first, q.last - q.first) + 1) pick = &q;
+            fixed.push_back (pick != nullptr ? pick->v : harmony::Voicing {});
+            used += pick != nullptr;
+
+            // Un grupo acaba con el acorde y, si dura mucho, en la primera pausa: elegir de una vez media canción no sirve.
+            auto& groups = a->groups;
+            bool open = groups.empty() || groups.back().chord != chord;
+            if (! open && p.first == n.first)
+            {
+                const auto& before = a->events[a->events.size() - 2];
+                const double length = (p.first - a->events[(size_t) groups.back().begin].first) * hop;
+                open = length >= 10.0 || (length >= 4.0 && (p.first - before.last - 1) * hop >= 0.25);
+            }
+            if (open) groups.push_back ({ (int) a->events.size() - 1, 0, chord });
+            groups.back().end = (int) a->events.size();
+            if (pick != nullptr && groups.back().alt < 0) groups.back().alt = pick->alt;
         }
+        saved += n.picks.size();
         cfg.tessitura.lo = std::min (cfg.tessitura.lo, n.midi);
         cfg.tessitura.hi = std::max (cfg.tessitura.hi, n.midi);
     }
@@ -537,9 +665,79 @@ std::shared_ptr<const TrackMode::Arranged> TrackMode::arrange (const Settings& s
     harmony::Arranger arranger;
     arranger.configure (cfg);
     arranger.classify (events, chords);
-    const auto done = arranger.arrange (events, chords, {});
-    for (size_t i = 0; i < a->events.size(); ++i) a->events[i].v = done.path[i];
+    if (used == 0) fixed.clear();
+    const auto path = arranger.arrangePath (events, chords, fixed);
+    for (size_t i = 0; i < a->events.size(); ++i) a->events[i].v = path[i];
+    a->waiting = (int) (saved - std::min (saved, used));
+    cfg.stop = nullptr; // `options` lo usa después, desde otro hilo
     return a;
+}
+
+//==============================================================================
+TrackMode::Options TrackMode::options (const Arranged& a, int group, const std::vector<harmony::Voicing>& avoid)
+{
+    std::vector<harmony::Voicing> path;
+    for (const auto& e : a.events) path.push_back (e.v);
+    const auto& g = a.groups[(size_t) group];
+    harmony::Arranger arranger;
+    arranger.configure (a.config);
+    return arranger.propose (a.leads, a.chords, path, g.begin, g.end, g.alt, avoid);
+}
+
+void TrackMode::choose (NoteList& l, const Arranged& a, int group, int alt, const std::vector<harmony::Voicing>& notes)
+{
+    const auto& g = a.groups[(size_t) group];
+    for (int i = g.begin; i < g.end; ++i)
+    {
+        const auto& e = a.events[(size_t) i];
+        const auto n = std::partition_point (l.begin(), l.end(), [&] (const auto& x) { return x.sung.last < e.first; });
+        if (n == l.end() || n->sung.first > e.first)
+            continue;
+        std::erase_if (n->picks, [&] (const Pick& p) { return p.first <= e.last && p.last >= e.first; });
+        if ((size_t) (i - g.begin) < notes.size() && ! notes[(size_t) (i - g.begin)].empty())
+        {
+            n->picks.push_back ({ e.first, e.last, a.leads[(size_t) i].lead, g.chord, alt, a.count, notes[(size_t) (i - g.begin)] });
+            std::sort (n->picks.begin(), n->picks.end(), [] (const Pick& x, const Pick& y) { return x.first < y.first; });
+        }
+    }
+}
+
+std::pair<int, int> TrackMode::repeatChoice (NoteList& l, const Arranged& a, int group, int alt, const std::vector<harmony::Voicing>& notes)
+{
+    int done = 0, kept = 0;
+    const auto& from = a.groups[(size_t) group];
+    for (int k = 0; k < (int) a.groups.size(); ++k)
+    {
+        const auto& g = a.groups[(size_t) k];
+        if (k == group || g.chord != from.chord) continue;
+        if (g.alt >= 0) { ++kept; continue; }
+        const bool same = g.end - g.begin == from.end - from.begin
+                       && std::equal (a.leads.begin() + g.begin, a.leads.begin() + g.end, a.leads.begin() + from.begin, [] (const auto& x, const auto& y) { return x.lead == y.lead; });
+        choose (l, a, k, alt, same ? notes : options (a, k)[(size_t) alt]);
+        ++done;
+    }
+    return { done, kept };
+}
+
+std::vector<TrackMode::Pick> TrackMode::picksOf (const NoteList& l)
+{
+    std::vector<Pick> all;
+    for (const auto& n : l) all.insert (all.end(), n.picks.begin(), n.picks.end());
+    return all;
+}
+
+void TrackMode::setPicks (NoteList& l, const std::vector<Pick>& picks)
+{
+    for (auto& n : l)
+    {
+        n.picks.clear();
+        for (auto p : picks)
+        {
+            p.first = std::max (p.first, n.sung.first);
+            p.last = std::min (p.last, n.sung.last);
+            if (p.first <= p.last) n.picks.push_back (p);
+        }
+    }
 }
 
 std::vector<TrackMode::Piece> TrackMode::pieces (const Settings& s, const Score& score, int voice, const EditNote& n, const std::vector<double>& map, bool automatic)
@@ -620,6 +818,10 @@ bool TrackMode::cut (NoteList& l, const Score& s, int index, int frame)
     auto a = whole, b = whole;
     a.sung.last = frame - 1;
     b.sung.first = frame;
+    NoteList halves { a, b };
+    setPicks (halves, whole.picks);
+    a.picks = halves[0].picks;
+    b.picks = halves[1].picks;
     for (int v = 0; v < numVoices; ++v) // en una nota movida, el corte queda donde sonaba
         if (const auto map = timeMap (l, s, v); ! map.empty())
             a.voice[(size_t) v].time.off = b.voice[(size_t) v].time.on = (float) ((track::detail::outOf (map, frame) - frame) * s.contour.hop);
@@ -649,6 +851,7 @@ bool TrackMode::join (NoteList& l, const Score& s, int first, int last)
     n.sung.last = l[(size_t) last].sung.last;
     for (size_t v = 0; v < (size_t) numVoices; ++v) n.voice[v].time = { l[(size_t) first].voice[v].time.on, l[(size_t) last].voice[v].time.off };
     if (const float centre = track::centreOf (s.contour, n.sung.first, n.sung.last); centre > 0.0f) n.sung.centre = centre;
+    n.picks = picksOf ({ l.begin() + first, l.begin() + last + 1 });
     l.erase (l.begin() + first, l.begin() + last + 1);
     l.insert (l.begin() + first, n);
     return true;
@@ -707,7 +910,7 @@ void TrackMode::restore (const void* data, size_t size)
             storedNotes = notesIn (data, size);
             if (tune != nullptr) // si no, los recoge el análisis en marcha
             {
-                auto l = unpackNotes (storedNotes, tune->contour);
+                auto l = readStored();
                 if (l.empty()) l = tune->automatic;
                 if (list == nullptr || l != *list) useStoredNotes();
                 storedNotes.reset();
@@ -815,6 +1018,7 @@ bool TrackMode::takeInput()
         view.reset();
         tune.reset();
         list.reset();
+        favourites = {};
         past.clear();
         future.clear();
         clearRequested = false;

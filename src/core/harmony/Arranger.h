@@ -89,84 +89,97 @@ public:
     {
         Arrangement out;
         const int n = (int) ev.size();
-        std::vector<const Pin*> pinOf (chords.size(), nullptr);
+        std::vector<int> altOf (chords.size(), -1);
+        std::vector<Voicing> fixed (pins.empty() ? 0 : (size_t) n);
         for (const auto& p : pins)
             if (p.chord >= 0 && p.chord < (int) chords.size() && (int) p.voicings.size() == chords[(size_t) p.chord].count)
-                pinOf[(size_t) p.chord] = &p;
-
-        // 1. Candidatos del perfil A y Viterbi global.
-        buildCandidates (profiles[0], ev, chords, 0, n, pinOf, candA);
-        out.path.assign ((size_t) n, Voicing {});
-        if (stopped())
+            {
+                altOf[(size_t) p.chord] = (int) p.alt;
+                std::copy (p.voicings.begin(), p.voicings.end(), fixed.begin() + chords[(size_t) p.chord].first);
+            }
+        out.path = arrangePath (ev, chords, fixed);
+        if (! cfg.computeOptions || stopped())
             return out;
-        solveChain (profiles[0], ev, candA, 0, n, nullptr, -1, nullptr, -1, out.path.data(), 0, cfg.beam);
-
-        // 2. Alternativas por acorde, con el arreglo como contexto (acorde anterior y siguiente).
-        if (! cfg.computeOptions)
-            return out;
+        // Alternativas por acorde, con el arreglo como contexto (acorde anterior y siguiente).
         out.options.resize (chords.size());
-        std::vector<std::vector<Cand>> local;
-        std::vector<Voicing> seg;
         for (size_t j = 0; j < chords.size(); ++j)
         {
-            const int b = chords[j].first, e = b + chords[j].count;
-            const Voicing* left = b > 0 ? &out.path[(size_t) b - 1] : nullptr;
-            const Voicing* right = e < n ? &out.path[(size_t) e] : nullptr;
-            const int leftLead = b > 0 ? ev[(size_t) b - 1].lead : -1, rightLead = e < n ? ev[(size_t) e].lead : -1;
-            auto& opts = out.options[j];
-            const Pin* pin = pinOf[j];
-            std::array<bool, 4> done {};
-            if (pin != nullptr)
-            {
-                opts[(size_t) pin->alt] = pin->voicings;
-                done[(size_t) pin->alt] = true;
-            }
-            for (int a = 0; a < 4; ++a)
-            {
-                if (done[(size_t) a])
-                    continue;
-                if (a == 0 && pin == nullptr)
-                {
-                    opts[0].assign (out.path.begin() + b, out.path.begin() + e);
-                    done[0] = true;
-                    continue;
-                }
-                std::vector<Voicing> heads;
-                for (int o = 0; o < 4; ++o)
-                    if (done[(size_t) o])
-                        heads.push_back (opts[(size_t) o][0]);
-                // Si no hay ningún voicing a la distancia mínima, primero se amplía la búsqueda (ventana +6, más candidatos)
-                // y solo después se relaja la distancia.
-                bool ok = false;
-                Profile wide = profiles[(size_t) a];
-                wide.w.window += 6;
-                const Profile* used = &profiles[(size_t) a];
-                for (int minD = cfg.minDistance; minD >= 1 && ! ok; --minD)
-                    for (int widen = 0; widen < 2 && ! ok; ++widen)
-                    {
-                        used = widen ? &wide : &profiles[(size_t) a];
-                        buildCandidates (*used, ev, chords, b, e, {}, local, &heads, minD, cfg.optionCandidates * (widen ? 4 : 1));
-                        if (! local[0].empty())
-                        {
-                            ok = true;
-                            if (minD < cfg.minDistance)
-                                out.fallbackOptions.push_back ((int) j);
-                        }
-                    }
-                if (! ok) // no hay ningún voicing distinto: repite la A (se cuenta como fallo)
-                {
-                    opts[(size_t) a] = opts[0].empty() ? std::vector<Voicing> (out.path.begin() + b, out.path.begin() + e) : opts[0];
-                    out.fallbackOptions.push_back ((int) j);
-                    done[(size_t) a] = true;
-                    continue;
-                }
-                seg.assign ((size_t) (e - b), Voicing {});
-                solveChain (*used, ev, local, b, e, left, leftLead, right, rightLead, seg.data(), b, cfg.optionBeam);
-                opts[(size_t) a] = seg;
-                done[(size_t) a] = true;
-            }
+            int loose = 0;
+            out.options[j] = propose (ev, chords, out.path, chords[j].first, chords[j].first + chords[j].count, altOf[j], {}, &loose);
+            out.fallbackOptions.insert (out.fallbackOptions.end(), (size_t) loose, (int) j);
         }
         return out;
+    }
+
+    /** Lo que suena: un voicing por nota de la lead. `fixed`, vacío o uno por nota: los que no estén vacíos se respetan. */
+    std::vector<Voicing> arrangePath (const std::vector<LeadEvent>& ev, const std::vector<ChordEvent>& chords, const std::vector<Voicing>& fixed)
+    {
+        const int n = (int) ev.size();
+        std::vector<Voicing> path ((size_t) n);
+        buildCandidates (profiles[0], ev, chords, 0, n, fixed, candA);
+        if (! stopped())
+            solveChain (profiles[0], ev, candA, 0, n, nullptr, -1, nullptr, -1, path.data(), 0, cfg.beam);
+        return path;
+    }
+
+    using Options = std::array<std::vector<Voicing>, 4>; // A–D, un voicing por nota del tramo
+
+    /** Las cuatro alternativas de las notas [b, e), entre lo que suena antes y después. `chosen`: la letra que ya suena ahí, o -1.
+        `avoid`: primeros voicings ya propuestos. Con ellos, una letra que no encuentre nada distinto queda vacía; sin ellos
+        se relaja la distancia y, en último caso, repite lo que suena (`loose` los cuenta). */
+    Options propose (const std::vector<LeadEvent>& ev, const std::vector<ChordEvent>& chords, const std::vector<Voicing>& path, int b, int e,
+                     int chosen, const std::vector<Voicing>& avoid, int* loose = nullptr)
+    {
+        const int n = (int) ev.size();
+        const Voicing* left = b > 0 ? &path[(size_t) b - 1] : nullptr;
+        const Voicing* right = e < n ? &path[(size_t) e] : nullptr;
+        const int leftLead = b > 0 ? ev[(size_t) b - 1].lead : -1, rightLead = e < n ? ev[(size_t) e].lead : -1;
+        const std::vector<Voicing> now (path.begin() + b, path.begin() + e);
+        Options opts;
+        std::vector<Voicing> heads = avoid;
+        if (avoid.empty()) // lo que suena ocupa su letra
+        {
+            opts[(size_t) std::max (0, chosen)] = now;
+            heads.push_back (now[0]);
+        }
+        for (int a = 0; a < 4; ++a)
+        {
+            if (! opts[(size_t) a].empty())
+                continue;
+            // Si no hay ningún voicing a la distancia mínima, primero se amplía la búsqueda (ventana +6, más candidatos)
+            // y solo después se relaja la distancia.
+            bool ok = false;
+            Profile wide = profiles[(size_t) a];
+            wide.w.window += 6;
+            const Profile* used = &profiles[(size_t) a];
+            for (int minD = cfg.minDistance; minD >= (avoid.empty() ? 1 : cfg.minDistance) && ! ok; --minD)
+                for (int widen = 0; widen < 2 && ! ok; ++widen)
+                {
+                    used = widen ? &wide : &profiles[(size_t) a];
+                    buildCandidates (*used, ev, chords, b, e, {}, local, &heads, minD, cfg.optionCandidates * (widen ? 4 : 1));
+                    if (stopped())
+                        return opts;
+                    if (! local[0].empty())
+                    {
+                        ok = true;
+                        if (minD < cfg.minDistance && loose != nullptr) ++*loose;
+                    }
+                }
+            if (! ok)
+            {
+                if (avoid.empty())
+                {
+                    opts[(size_t) a] = opts[0].empty() ? now : opts[0];
+                    if (loose != nullptr) ++*loose;
+                }
+                continue;
+            }
+            std::vector<Voicing> seg ((size_t) (e - b));
+            solveChain (*used, ev, local, b, e, left, leftLead, right, rightLead, seg.data(), b, cfg.optionBeam);
+            heads.push_back (seg[0]);
+            opts[(size_t) a] = std::move (seg);
+        }
+        return opts;
     }
 
     /** Coste total de un camino con el perfil dado (para comparar tamaños de haz). */
@@ -215,9 +228,9 @@ private:
         return c;
     }
 
-    /** Candidatos de los eventos [b, e). `local` se indexa desde b. Los acordes fijados solo tienen su voicing. */
+    /** Candidatos de los eventos [b, e). `local` se indexa desde b. Las notas fijadas solo tienen su voicing. */
     void buildCandidates (const Profile& p, const std::vector<LeadEvent>& ev, const std::vector<ChordEvent>& chords, int b, int e,
-                          const std::vector<const Pin*>& pinOf, std::vector<std::vector<Cand>>& out,
+                          const std::vector<Voicing>& fixed, std::vector<std::vector<Cand>>& out,
                           const std::vector<Voicing>* excludeHeads = nullptr, int minD = 0, int beamSize = 0) const
     {
         out.resize ((size_t) (e - b));
@@ -228,11 +241,9 @@ private:
             auto& cs = out[(size_t) (i - b)];
             cs.clear();
             const LeadEvent& le = ev[(size_t) i];
-            const Pin* pin = pinOf.empty() ? nullptr : pinOf[(size_t) le.chord];
-            if (pin != nullptr)
+            if (! fixed.empty() && ! fixed[(size_t) i].empty())
             {
-                const Voicing& v = pin->voicings[(size_t) (i - chords[(size_t) le.chord].first)];
-                cs.push_back ({ v, 0.0f, -1 });
+                cs.push_back ({ fixed[(size_t) i], 0.0f, -1 });
                 continue;
             }
             const EventCtx c = ctx (ev, chords, i);
@@ -358,7 +369,7 @@ private:
     ArrangerConfig cfg;
     Style style;
     std::array<Profile, 4> profiles;
-    std::vector<std::vector<Cand>> candA;
+    std::vector<std::vector<Cand>> candA, local;
     std::vector<std::vector<float>> dp;
     std::vector<std::vector<int>> bp;
     std::vector<std::vector<int>> alive;

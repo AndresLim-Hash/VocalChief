@@ -23,11 +23,22 @@ public:
     static constexpr int numVoices = LiveEngine::numVoices;
     static constexpr double maxSeconds = 600.0;
 
+    /** Una alternativa elegida: se guardan sus notas, así no cambia aunque cambie lo de alrededor (D-056). */
+    struct Pick
+    {
+        int first = 0, last = 0, lead = 0;  // tramas de la voz cantada y nota cantada
+        harmony::Chord chord;
+        int alt = 0, count = 0;
+        harmony::Voicing v;
+        bool operator== (const Pick&) const = default;
+    };
     /** Reparto calculado para una lista de notas: lo que canta cada voz en cada trozo de nota. */
     struct Arranged
     {
-        struct Note { int first, last, midi; bool operator== (const Note&) const = default; };
+        struct Note { int first, last, midi; std::vector<Pick> picks; bool operator== (const Note&) const = default; };
         struct Event { int first, last; harmony::Voicing v; }; // tramas de la voz cantada, ambas incluidas
+        /** Notas seguidas con el mismo acorde: lo que se elige de una vez. */
+        struct Group { int begin, end; harmony::Chord chord; int alt = -1; }; // `alt`: la letra fijada; -1 = libre
         int style = -1, count = 0;
         harmony::Height height = harmony::Height::Style;
         harmony::Scale scale;
@@ -35,6 +46,11 @@ public:
         double start = 0.0;
         std::vector<Note> notes;   // de qué salió: si nada de esto cambia, vale el mismo
         std::vector<Event> events; // en orden
+        std::vector<Group> groups; // ídem, sobre `events`
+        int waiting = 0;           // elecciones guardadas que ya no encajan con los acordes o las voces
+        harmony::ArrangerConfig config;
+        std::vector<harmony::LeadEvent> leads; // uno por evento
+        std::vector<harmony::ChordEvent> chords;
     };
 
     struct Settings
@@ -92,6 +108,7 @@ public:
         track::Note sung;
         bool corrected = false; // la nota cantada la ha corregido el usuario
         std::array<VoiceEdit, (size_t) numVoices> voice {};
+        std::vector<Pick> picks; // alternativas elegidas para los acordes que suenan en ella
         bool operator== (const EditNote&) const = default;
     };
     using NoteList = std::vector<EditNote>;
@@ -124,6 +141,25 @@ public:
     static void resetTime (NoteList&, const Score&, const std::set<int>& chosen, int voice);
     /** Mapa de tiempo de una voz: vacío si nada se mueve. */
     static std::vector<double> timeMap (const NoteList&, const Score&, int voice);
+
+    //== Alternativas A-D del reparto (Etapa 8)
+    using Options = harmony::Arranger::Options;
+    /** Las cuatro de un grupo. `avoid`: primeros voicings ya propuestos, para pedir otras. Calcula en el momento. */
+    static Options options (const Arranged&, int group, const std::vector<harmony::Voicing>& avoid = {});
+    /** Fija en la lista esa alternativa del grupo, o lo deja libre si `notes` está vacío. */
+    static void choose (NoteList&, const Arranged&, int group, int alt, const std::vector<harmony::Voicing>& notes);
+    /** Pone la alternativa del grupo en los demás con el mismo acorde que estén libres: las mismas notas donde se canta lo
+        mismo y, si no, la misma letra. Devuelve cuántos cambia y cuántos ya tenían otra elección. */
+    static std::pair<int, int> repeatChoice (NoteList&, const Arranged&, int group, int alt, const std::vector<harmony::Voicing>& notes);
+    static std::vector<Pick> picksOf (const NoteList&);
+    /** Sustituye todas las elecciones de la lista. Cada una va a las notas sobre las que cae. */
+    static void setPicks (NoteList&, const std::vector<Pick>&);
+
+    /** Combinación guardada: el estilo, la altura y las elecciones de toda la voz. */
+    struct Favourite { int style = -1, height = 0; std::vector<Pick> picks; };
+    static constexpr int numFavourites = 4;
+    std::shared_ptr<const Favourite> favourite (int slot) const; // nullptr: hueco vacío
+    void setFavourite (int slot, std::shared_ptr<const Favourite>);
 
     //== Hilo de audio
     struct Position { bool playing = false; long long sample = 0; };
@@ -165,6 +201,8 @@ private:
     void analyseSource();
     track::VoicePlan planFor (const Settings&, const NoteList&, int voice) const;
     void setNotes (std::shared_ptr<const NoteList>);           // con inputLock tomado
+    NoteList readStored();                                     // ídem: vacía si no hay retoques; pone los favoritos
+    bool hasFavourites() const;
     void useStoredNotes();                                     // con inputLock tomado
     void travel (std::vector<std::shared_ptr<const NoteList>>& from, std::vector<std::shared_ptr<const NoteList>>& to);
     void renderVoices (const Settings&);
@@ -193,6 +231,7 @@ private:
     std::shared_ptr<const Score> tune;
     std::shared_ptr<const NoteList> list;
     std::shared_ptr<const Arranged> arranged;
+    std::array<std::shared_ptr<const Favourite>, (size_t) numFavourites> favourites;
     juce::MemoryBlock storedNotes;                     // retoques leídos de un proyecto, hasta que haya análisis
     std::vector<std::shared_ptr<const NoteList>> past, future;
     std::atomic<int> notesAsked { 0 }, notesDone { 0 };

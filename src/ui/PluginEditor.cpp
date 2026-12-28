@@ -32,7 +32,7 @@ juce::String u8Text (const char* s) { return juce::String::fromUTF8 (s); }
 using Theme::noteName;
 }
 
-VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEditor (p), processor (p), noteEditor (p.track, [&p] { return p.songSeconds(); }, [&p] { return p.telemetry.playing.load(); }), chords (p)
+VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEditor (p), processor (p), noteEditor (p.track, [&p] { return p.songSeconds(); }, [&p] { return p.telemetry.playing.load(); }), chords (p), options (p)
 {
     addChoice (engineMode, "mode");
     addChoice (key, "key");
@@ -85,6 +85,7 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
     });
     button (notesButton, "Editar notas", [this] { showNotes (! noteEditor.isVisible()); });
     button (chordsButton, "Acordes", [this] { showChords (! chords.isVisible()); });
+    button (optionsButton, "Alternativas A-D", [this] { showOptions (! options.isVisible()); });
     for (int v = 0; v < vc::numVoices; ++v)
     {
         auto& s = strips[(size_t) v];
@@ -97,6 +98,7 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
     }
     button (helpButton, "?", [this] { helpMenu(); });
     addChildComponent (chords);
+    addChildComponent (options);
     addChildComponent (noteEditor); // tapa el resto cuando se abre
     addChildComponent (guide);      // el último: explica cualquier cosa de la ventana
     addTooltips();
@@ -109,7 +111,7 @@ VocalChiefEditor::~VocalChiefEditor() { stopTimer(); }
 
 void VocalChiefEditor::showChords (bool on)
 {
-    if (on) noteEditor.setVisible (false);
+    if (on) { noteEditor.setVisible (false); options.setVisible (false); }
     chords.setVisible (on);
     resized();
     if (on) chordsButton.toFront (false);
@@ -117,9 +119,20 @@ void VocalChiefEditor::showChords (bool on)
     timerCallback();
 }
 
+void VocalChiefEditor::showOptions (bool on)
+{
+    if (on) { noteEditor.setVisible (false); chords.setVisible (false); }
+    options.setVisible (on);
+    resized();
+    if (on) optionsButton.toFront (false);
+    guide.toFront (false);
+    timerCallback();
+}
+
 void VocalChiefEditor::showNotes (bool on)
 {
     if (on && chords.isVisible()) showChords (false);
+    if (on && options.isVisible()) showOptions (false);
     noteEditor.setVisible (on);
     if (on)
     {
@@ -176,6 +189,9 @@ void VocalChiefEditor::timerCallback()
     const auto chord = processor.chordName();
     chordsButton.setButtonText (chords.isVisible() ? juce::String ("Volver") : processor.chordSource() == vc::ChordSource::Off ? juce::String ("Acordes") : "Acordes: " + (chord.isEmpty() ? u8Text ("—") : chord));
     if (chords.isVisible()) chords.refresh();
+    if (options.isVisible()) options.refresh();
+    optionsButton.setVisible (options.isVisible() || processor.arrangeStyle() >= 0);
+    optionsButton.setButtonText (options.isVisible() ? "Volver" : "Alternativas A-D");
     // Y cada motor, solo los suyos.
     const bool tracking = processor.trackMode();
     for (auto* c : std::initializer_list<juce::Component*> { &reg.box, &gate.box, &consonants.box, &glide.box, &natural.box, &align.box })
@@ -233,6 +249,7 @@ void VocalChiefEditor::resized()
     trackLead.box.setBounds (28, 556, 250, 24);
     arrange.box.setBounds (cell (656, 0).withWidth (210));
     arrangeHeight.box.setBounds (cell (656, 1).withWidth (210));
+    optionsButton.setBounds (options.isVisible() ? juce::Rectangle<int> (20, 72, 70, 25) : cell (656, 2).withWidth (210));
     hardness.box.setBounds (cell (385, 1));
     variation.box.setBounds (cell (385, 2));
     captureButton.setBounds (34, 174, 130, 24);
@@ -243,6 +260,7 @@ void VocalChiefEditor::resized()
     guide.setBounds (getLocalBounds());
     noteEditor.setBounds (0, 60, 900, 540);
     chords.setBounds (0, 60, 900, 540);
+    options.setBounds (0, 60, 900, 540);
 }
 
 void VocalChiefEditor::paint (juce::Graphics& g)
@@ -367,24 +385,22 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         const auto known = [&] (const vc::harmony::Scale& s) { return s == inUse; };
         const auto name = known (vc::harmony::Scale::major (inUse.tonic)) ? juce::String ("mayor")
                         : known (vc::harmony::Scale::naturalMinor (inUse.tonic)) ? juce::String ("menor")
-                        : processor.link->alive() ? u8 (processor.link->info().scaleName.c_str()) : juce::String ("escala de Live");
+                        : processor.liveScaleName().isNotEmpty() ? processor.liveScaleName() : juce::String ("escala de Live");
         g.setColour (processor.link->alive() ? Theme::good : Theme::warning);
         g.setFont (Theme::font (13.0f, true));
         g.drawFittedText (key.box.getItemText (inUse.tonic) + " " + name, 110, 440, 165, 24, juce::Justification::centredLeft, 1);
         g.setFont (Theme::font (12.0f));
         g.setColour (Theme::dim);
     }
-    auto help = juce::Rectangle<int> (580, 500, 286, 82);
+    auto help = juce::Rectangle<int> (580, 528, 286, 56);
     if (tracking)
     {
         g.drawFittedText (u8 ("1. Pulsa «Capturar» y reproduce la canción, o arrastra un archivo de audio.\n"
-                              "2. Elige tonalidad, acordes y reparto.\n"
-                              "3. «Editar notas», arriba: corrige las que no te gusten."), help, juce::Justification::topLeft, 5);
+                              "2. Elige tonalidad, acordes y reparto. 3. «Editar notas»."), help, juce::Justification::topLeft, 4);
         return;
     }
-    g.drawFittedText (u8 ("Reparto: las voces en Diatónico se reparten el acorde; por intervalos, cada una sigue el suyo.\n"
-                          "Tesitura: la más aguda que cubra tu voz. Grave llega a Re2, Media a La2 y Aguda a Mi3."),
-                      help, juce::Justification::topLeft, 5);
+    g.drawFittedText (u8 ("Tesitura: la más aguda que cubra tu voz. Grave llega a Re2, Media a La2 y Aguda a Mi3."),
+                      help, juce::Justification::topLeft, 4);
 }
 
 /** Panel del modo Pista: estado, forma de onda capturada y cursor de la canción. */
