@@ -51,6 +51,12 @@ Durante la prueba pareció que «Carácter», «Acordes» y «Alternativas» no 
 
 No se ha probado «Guardar como…» de los presets en Live, ni la 0.13.0 con MASTER LINK conectado y los acordes de Live.
 
+### Con la 0.13.1 (28-12-2026)
+| Qué | Resultado |
+|---|---|
+| El mismo proyecto, abierto sin reproducir y con el cursor en 6.4.3 | acordes en su sitio desde 0:00, y siguen igual tras el Play |
+| Mismas alternativas, guardar, reabrir y exportar | H1, H3 y H4 idénticas; H2, idéntica salvo la frase de Sol (otra fase, mismo timbre a 0,01 dB) y un resto a −72 dB en la siguiente |
+
 ## Sin hacer
 - Confianza de cada nota en el editor (RF-UI-02), consonantes por voz (RF-VOC-06), archivo de referencia en el Standalone (RF-HOST-06) y avanzar los acordes a mano sin transporte (RF-PRG-05).
 - Comparar 2–3 distribuciones de ventana (D-091).
