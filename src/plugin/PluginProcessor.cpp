@@ -174,6 +174,15 @@ masterlink::Key VocalChiefProcessor::liveKey() const noexcept
     return { (h & 1) != 0, (h & 2) != 0, (h >> 4) & 15, (h >> 8) & 0xfff };
 }
 
+float VocalChiefProcessor::tuningInUse() const noexcept { return keyFromLiveParam->load() > 0.5f ? heldTuning.load() : 440.0f; }
+
+void VocalChiefProcessor::updateTuning()
+{
+    if (! link->alive()) return;                          // sin señal sigue la última, como la escala
+    const auto a4 = (float) link->info().a4;              // 0: afinación sin 12 notas, que no tiene un La
+    heldTuning = saneTuning (a4) ? a4 : 440.0f;
+}
+
 VocalChiefProcessor::LiveKey VocalChiefProcessor::liveKeyStatus() const noexcept
 {
     if (keyFromLiveParam->load() < 0.5f)
@@ -234,6 +243,7 @@ vc::harmony::Scale VocalChiefProcessor::scaleInUse() const noexcept
 void VocalChiefProcessor::timerCallback()
 {
     applyPendingLatency();
+    updateTuning();
     updateHarmony();
     if (track.takeChanged()) // la voz capturada no es un parámetro: hay que decirle al host que el proyecto ha cambiado
         updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
@@ -535,6 +545,7 @@ void VocalChiefProcessor::readParameters (bool bypassed)
     engine.setNatural (naturalParam->load() * 0.01f);
     engine.setGlide (glideParam->load());
     engine.setScale (scaleInUse());
+    engine.setTuning (12.0f * std::log2 (tuningInUse() / 440.0f));
     const auto wantedChords = chordSource();
     liveThere = (wantedChords == vc::ChordSource::Live || wantedChords == vc::ChordSource::Best) && telemetry.playing.load() && link->alive();
     if (! liveThere)
@@ -751,6 +762,7 @@ void VocalChiefProcessor::getStateInformation (juce::MemoryBlock& dest)
     tree.setProperty ("stateVersion", 2, nullptr);
     juce::ignoreUnused (liveKey()); // pone al día heldKey
     tree.setProperty ("liveKey", heldKey.load(), nullptr);
+    tree.setProperty ("liveTuning", heldTuning.load(), nullptr);
     // JUCE deja sin valor los parámetros que siguen en el de fábrica: se escriben todos, para que cambiar un valor de
     // fábrica en otra versión no altere los proyectos guardados (KI-021).
     for (auto child : tree)
@@ -771,6 +783,8 @@ void VocalChiefProcessor::setStateInformation (const void* data, int size)
             const int live = xml->getIntAttribute ("liveKey", 0);
             const bool sane = (live & 1) != 0 && ((live >> 4) & 15) < 12 && ((live >> 8) & 1) != 0 && (live >> 20) == 0;
             heldKey = sane ? live : 0;
+            const auto a4 = (float) xml->getDoubleAttribute ("liveTuning", 440.0);
+            heldTuning = saneTuning (a4) ? a4 : 440.0f;
             auto tree = juce::ValueTree::fromXml (*xml);
             const auto book = tree.getChildWithName (vc::HarmonyBook::treeType);
             tree.removeChild (book, nullptr);

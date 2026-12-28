@@ -91,6 +91,12 @@ public:
         shifter.setGate (rmsLinear);
     }
     void setScale (const harmony::Scale& s) noexcept { scale = s; }
+    /** Afinación de la canción respecto a La = 440, en semitonos. Solo decide qué nota se canta: las armonías siguen a la voz. */
+    void setTuning (float semitones) noexcept
+    {
+        reference = 69.0f - semitones;
+        notes.setTuning (semitones);
+    }
     /** Con un acorde válido, las voces diatónicas toman de él la especie de su intervalo (modo cromático de D-055). */
     void setChord (const harmony::Chord& c) noexcept { chord = c; }
     void setGlide (float ms) noexcept { glideMs = ms; }
@@ -229,9 +235,9 @@ private:
         if (f.voiced && f.f0 > 0.0f)
         {
             // Al empezar una frase la nota decidida tarda unos 25 ms: mientras, vale la altura redondeada.
-            lead = notes.note() >= 0 ? notes.note() : (int) std::lround (69.0f + 12.0f * std::log2 (f.f0 / 440.0f));
+            leadPitch = reference + 12.0f * std::log2 (f.f0 / 440.0f);
+            lead = notes.note() >= 0 ? notes.note() : (int) std::lround (leadPitch);
             leadState = notes.note() >= 0 && notes.settled() ? LeadState::Note : LeadState::Transition;
-            leadPitch = 69.0f + 12.0f * std::log2 (f.f0 / 440.0f);
             const bool moving = followRuns && (leadState != LeadState::Note || std::abs (leadPitch - (float) lead) > run.leave);
             const float step = run.blendMs > 0.0f ? (float) (1000.0 * shifter.pitch().hopSize() / sr) / run.blendMs : 1.0f;
             follow = std::clamp (follow + (moving ? step : -step), 0.0f, 1.0f);
@@ -351,7 +357,7 @@ private:
     int lead = -1;
     LeadState leadState = LeadState::Silence;
     RunParams run;
-    float leadPitch = 60.0f, follow = 0.0f;
+    float reference = 69.0f, leadPitch = 60.0f, follow = 0.0f;
     static constexpr float highestFloor = 0.00794f; // -42 dBFS
     std::array<float, 4> floorBlocks {};
     int floorFrames = 0, framesPerBlock = 400;

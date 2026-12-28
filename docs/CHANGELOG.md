@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.11.1] 28-12-2026: afinación del proyecto de Live en LIVE (D-085)
+- Con «Tonalidad de Live», LIVE cuenta las notas desde el La del proyecto (MASTER LINK), no siempre desde 440. Así elige bien el intervalo cuando se canta a 432 o a 415. La afinación de las armonías no cambia: ya seguían a la voz.
+- Voz sintética, cada nota desafinada unos 18 cents y con vibrato: a 432 acierta la nota y su 3ª el 90,9 % del tiempo (antes 70,5 %), y a 415, el 90,9 % (antes 3,4 %). A 440, 90,9 %, sin cambios.
+- Se guarda con el proyecto. El modo Pista no cambia: ya se ajusta a la afinación de la voz grabada.
+- Sin probar en Ableton ni con una voz real a 432.
+
 ## [0.11.0] 28-12-2026: acordes y melodía para las armonías (P5, D-084)
 - Botón «Acordes»: las voces en Diatónico se ajustan al acorde, en LIVE y en Pista. Fuentes: escritos, MIDI, Live (MASTER LINK) y de oído por el sidechain. «El mejor disponible» usa MIDI, escritos, Live y oído, en ese orden. Sustituye al interruptor «Acordes de Live»; los proyectos anteriores se convierten solos.
 - Progresión escrita: un acorde por compás o varios entre barras, duración en pulsos, repetición, y nombres ingleses o españoles. También se puede soltar un archivo .mid en la ventana.

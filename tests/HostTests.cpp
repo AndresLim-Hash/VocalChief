@@ -1113,6 +1113,20 @@ bool sendKey (masterlink::Receiver& r, int mode, int root, int mask)
     return r.handle (static_cast<const char*> (m.getData()), m.getDataSize());
 }
 
+/** La afinación del proyecto: su La4 en Hz. */
+bool sendTuning (masterlink::Receiver& r, float a4)
+{
+    juce::MemoryOutputStream m;
+    auto text = [&] (const char* s) { m.writeString (s); while (m.getDataSize() % 4 != 0) m.writeByte (0); };
+    text ("/ml/tuning");
+    text (",iifs");
+    m.writeIntBigEndian (1);
+    m.writeIntBigEndian (7);
+    m.writeFloatBigEndian (a4);
+    text ("x");
+    return r.handle (static_cast<const char*> (m.getData()), m.getDataSize());
+}
+
 /** Un acorde de MASTER LINK que vale desde el pulso 0. */
 void sendChord (masterlink::Receiver& r, int revision, int root, int mask)
 {
@@ -1587,6 +1601,78 @@ void testMasterLink()
     const float after = noteIn (playSong (*p, head, song, 0, (int) song.size()), 0.7, 1.4);
     check (ready && std::abs (before - 60.0f) < 0.15f && std::abs (after - 61.0f) < 0.15f,
            "MASTER LINK en Pista: de La menor a La mayor, " + juce::String (before, 2) + " a " + juce::String (after, 2));
+}
+
+/** La afinación del proyecto decide qué nota se canta: una voz humana (cada nota algo desafinada, con vibrato) en un proyecto a `a4`. */
+void testTuning()
+{
+    constexpr int major = 0b101010110101;
+    static constexpr int melody[] = { 60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62 };
+    constexpr double len = 0.4;
+    constexpr int count = 112;
+    std::mt19937 rng (20271228);
+    std::normal_distribution<double> off (0.0, 0.18);
+    std::vector<double> detune;
+    for (int i = 0; i < count; ++i) detune.push_back (juce::jlimit (-0.4, 0.4, off (rng)));
+    // Devuelve el % del tiempo (sin los 120 ms primeros de cada nota) en que la nota y la 3ª son las que tocan.
+    auto right = [&] (double sung, float told, bool follow) {
+        auto p = make (15);
+        set (*p, "natural", 0.0f);
+        set (*p, "h1Mode", (float) (int) vc::VoiceMode::Diatonic);
+        set (*p, "h1Degrees", (float) (2 - VocalChiefProcessor::firstDegree));
+        set (*p, "keyFromLive", follow ? 1.0f : 0.0f);
+        sendKey (*p->link, 1, 0, major);
+        sendTuning (*p->link, told);
+        p->updateTuning();
+        const auto x = voice (count * len, [&] (double s) {
+            const int i = std::min (count - 1, (int) (s / len));
+            return hz (melody[i % 14] + detune[(size_t) i] + 0.25 * std::sin (34.6 * s)) * sung / 440.0; });
+        const auto scale = vc::harmony::Scale::major (0);
+        int good = 0, all = 0;
+        for (int pos = 0; pos + block <= (int) x.size(); pos += block)
+        {
+            if (pos % (block * 64) == 0) sendKey (*p->link, 1, 0, major);
+            run (*p, { x.begin() + pos, x.begin() + pos + block }, { block });
+            const double s = (pos + block) / sr, in = s - len * std::floor (s / len);
+            if (in < 0.12) continue;
+            const int note = melody[std::min (count - 1, (int) (s / len)) % 14];
+            ++all;
+            good += p->telemetry.leadNote.load() == note && p->telemetry.voiceNote[0].load() == vc::harmony::diatonic (note, 2, scale);
+        }
+        return 100.0 * good / all;
+    };
+    const double normal = right (440.0, 440.0f, true), before = right (432.0, 440.0f, true), after = right (432.0, 432.0f, true), off432 = right (432.0, 432.0f, false),
+                 old415 = right (415.3, 440.0f, true), now415 = right (415.3, 415.3f, true);
+    check (after > before + 3.0 && std::abs (after - normal) < 1.5, "Afinaci\u00f3n: a 432 acierta el "_u + juce::String (after, 1) + " % (contando desde 440, " + juce::String (before, 1) + " %; a 440, " + juce::String (normal, 1) + " %)");
+    check (std::abs (off432 - before) < 0.01, "Afinaci\u00f3n: sin \u00abTonalidad de Live\u00bb no cambia nada"_u);
+    check (std::abs (now415 - normal) < 1.5 && old415 < 50.0, "Afinaci\u00f3n: a 415 acierta el "_u + juce::String (now415, 1) + " % (contando desde 440, " + juce::String (old415, 1) + " %)");
+
+    // La armonía sigue a la voz: afinada con ella, no con 440 ni con el La del proyecto.
+    auto p = make (15);
+    set (*p, "natural", 0.0f);
+    set (*p, "outputMode", 1);
+    set (*p, "keyFromLive", 1.0f);
+    sendKey (*p->link, 1, 9, major);
+    sendTuning (*p->link, 432.0f);
+    p->updateTuning();
+    const auto out = run (*p, steady (1.0, 216.0), { block });
+    const double third = heard (out.getReadPointer (outChannel (*p, 2)), 20000, 28000);
+    check (std::abs (third - (61.0 - 0.3177)) < 0.08, "Afinaci\u00f3n: la 3\u00aa suena a 432, como la voz: "_u + juce::String (third, 2));
+
+    // Se guarda con el proyecto; los valores sin sentido y las afinaciones sin 12 notas valen 440.
+    juce::MemoryBlock saved;
+    p->getStateInformation (saved);
+    sendTuning (*p->link, 0.0f);
+    p->updateTuning();
+    check (p->tuningInUse() == 440.0f, "Afinaci\u00f3n: sin 12 notas, 440"_u);
+    p.reset();
+    p = make (15);
+    check (p->tuningInUse() == 440.0f, "Afinaci\u00f3n: de f\u00e1brica, 440"_u);
+    p->setStateInformation (saved.getData(), (int) saved.getSize());
+    p->updateTuning();
+    check (p->tuningInUse() == 432.0f, "Afinaci\u00f3n: al abrir sin se\u00f1al sigue la guardada"_u);
+    set (*p, "keyFromLive", 0.0f);
+    check (p->tuningInUse() == 440.0f, "Afinaci\u00f3n: con \u00abTonalidad de Live\u00bb apagada, 440"_u);
 }
 
 /** Variación natural: acotada, distinta en cada voz y sin efecto con una sola voz encendida. */
@@ -2206,7 +2292,7 @@ int main (int argc, char** argv)
     const int part = argc > 2 && juce::String (argv[1]) == "--part" ? juce::String (argv[2]).getIntValue() : -1;
     const std::vector<std::vector<void (*)()>> parts {
         { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems, testClicks, testBypass,
-          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testLiveChords, testHarmonyCore, testHarmonyLive, testHelp, testNoAllocations, testState, testOddBlocks },
+          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testHelp, testNoAllocations, testState, testOddBlocks },
         { testHarmonyTrack, testTrackMode, testTrackPlugin, testTrackState, testNoteEditing, testNoteTiming },
         { testTrackFile, testCpu } };
     for (int i = 0; i < (int) parts.size(); ++i)

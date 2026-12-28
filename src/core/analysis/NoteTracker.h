@@ -46,6 +46,9 @@ public:
         isSettled = false;
     }
 
+    /** Afinación de la canción respecto a La = 440, en semitonos: a 432 es -0,32. Las notas se cuentan desde ella. */
+    void setTuning (float semitones) noexcept { reference = 69.0f - semitones; }
+
     /** Nota MIDI decidida (-1 = ninguna) y centro de afinación en semitonos fraccionarios. */
     int note() const noexcept { return current; }
     float centre() const noexcept { return centreValue; }
@@ -63,7 +66,7 @@ public:
             return;
         }
         unvoiced = 0;
-        const float s = 69.0f + 12.0f * std::log2 (f.f0 / 440.0f);
+        const float s = reference + 12.0f * std::log2 (f.f0 / 440.0f);
         history[(size_t) pos] = s;
         pos = (pos + 1) % k;
         filled = std::min (filled + 1, k);
@@ -103,6 +106,7 @@ private:
     std::array<float, 64> history {}, scratch {};
     int k = 10, releaseFrames = 24, filled = 0, pos = 0, unvoiced = 0, current = -1;
     bool isSettled = false;
+    float reference = 69.0f;
     float alpha = 0.03f, centreValue = 0.0f, extent = 0.0f, extentDecay = 0.99f;
 };
 }
