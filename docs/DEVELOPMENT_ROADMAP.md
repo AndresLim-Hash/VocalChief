@@ -30,7 +30,7 @@ Cada PoC es un target independiente en `poc/`, en una rama `experimental/poc-N`.
 
 ## Plan de integración tras la Etapa 4
 1. **Etapa 5:** motor de audio y análisis. Integra PoC-9 (esqueleto), PoC-1/2 y PoC-3. Primer build funcional en VST3 y Standalone.
-2. **Etapa 6:** fuentes armónicas (MIDI, progresión, Auto con PoC-5) y HybridController.
+2. **Etapa 6:** fuentes armónicas (MIDI, progresión, Auto con PoC-5) y HybridController. Programada en la 0.11.0 como bloque P5 del modo Pista (28-12-2026); falta la validación del usuario.
 3. **Etapa 7:** motor de armonización (PoC-6) en LIVE y STUDIO.
 4. **Etapa 8:** alternativas, persistencia y determinismo.
 5. **Etapa 9:** calidad vocal: HQ (PoC-4), carácter, humanización y ML opcional (PoC-7/8).

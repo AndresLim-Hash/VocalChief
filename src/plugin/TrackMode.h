@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../core/engine/LiveEngine.h"
+#include "../core/harmony/SongHarmony.h"
 #include "../core/track/TrackRetuner.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -27,12 +28,14 @@ public:
         harmony::Scale scale = harmony::Scale::major (0);
         float hardness = 0.0f, variation = 0.0f; // 0-1
         std::array<VoiceSetup, (size_t) numVoices> voices {};
+        std::shared_ptr<const harmony::SongHarmony> harmony; // acordes y melodías, en segundos de la canción; nullptr: solo la escala
+        double start = 0.0;                                  // dónde empieza la voz en la canción (lo pone TrackMode)
         bool operator== (const Settings&) const;
     };
     enum class Status { Empty, Armed, Capturing, Loading, Analysing, Rendering, Ready };
     enum class Problem { None, Silence, BadFile, TooLong };
 
-    /** `reader` se llama desde cualquier hilo: solo puede leer valores atómicos. */
+    /** `reader` se llama desde cualquier hilo menos el de audio. */
     explicit TrackMode (std::function<Settings()> reader);
     ~TrackMode() override;
 
@@ -85,12 +88,13 @@ public:
     bool canRedo() const;
     void undo();
     void redo();
-    Settings settings() const { return read(); }
+    Settings settings() const;
 
-    /** Nota automática de una voz para una nota cantada; -1 si la voz no canta en este modo. */
-    static int proposal (const Settings&, int voice, int sung);
-    /** Lo que canta esa voz, con los retoques (no mira el silencio). */
-    static int noteFor (const Settings&, int voice, const EditNote&);
+    /** Lo que canta una voz en un trozo de una nota: si el acorde (o la nota MIDI) cambia a mitad, hay más de uno. */
+    struct Piece { int first = 0, last = 0, note = -1; }; // tramas de la voz cantada, ambas incluidas; -1 = calla
+    static std::vector<Piece> pieces (const Settings&, const Score&, int voice, const EditNote&, const std::vector<double>& map = {}, bool automatic = false);
+    /** La nota de su trozo más largo, con los retoques (no mira el silencio); -1 si no canta. `automatic`: sin la fijada a mano. */
+    static int noteFor (const Settings&, const Score&, int voice, const EditNote&, const std::vector<double>& map = {}, bool automatic = false);
     /** Parte la nota `index` en la trama `frame` (la primera de la segunda mitad). */
     static bool cut (NoteList&, const Score&, int index, int frame);
     /** Une las notas de `first` a `last` en una. */
@@ -149,6 +153,8 @@ private:
     void publish (std::unique_ptr<Rendered>);
     const Rendered* acquire() noexcept;
     bool upToDate() const;
+
+    static int proposal (const Settings&, int voice, int sung, double seconds);
 
     std::function<Settings()> read;
     juce::MemoryBlock removed;                         // solo el hilo de mensajes

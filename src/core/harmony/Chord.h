@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 
@@ -137,7 +138,7 @@ inline bool parseChord (std::string_view s, Chord& out) noexcept
     c.fifth = 7;
     bool majSeventh = false, dim = false, delta = false;
 
-    if (eat (s, "maj") || eat (s, "Maj") || eat (s, "ma"))
+    if (eat (s, "maj") || eat (s, "Maj") || (s.substr (0, 4) != "madd" && eat (s, "ma"))) // «Amadd9» es menor
         majSeventh = true;
     else if (eat (s, "\xCE\x94")) // Δ
         majSeventh = delta = true;
@@ -277,6 +278,106 @@ inline const char* pcName (int pc) noexcept
 inline std::string noteName (int midi)
 {
     return std::string (pcName (midi)) + std::to_string (midi / 12 - 1);
+}
+
+//==============================================================================
+/** Reparte unas notas (absolutas) alrededor de una raíz conocida. Lo que sobra son tensiones. */
+inline Chord chordFrom (int root, int bass, PcMask notes) noexcept
+{
+    Chord c;
+    if (root < 0 || notes == 0)
+        return c;
+    c.root = pcOf (root);
+    c.bass = bass < 0 ? c.root : pcOf (bass);
+    auto rest = rotate (notes, -c.root);
+    const auto take = [&rest] (std::initializer_list<int> options) {
+        for (int i : options)
+            if (has (rest, i))
+            {
+                rest = (PcMask) (rest & ~bit (i));
+                return i;
+            }
+        return -1;
+    };
+    take ({ 0 });
+    c.third = take ({ 4, 3 });
+    c.fifth = c.third == 3 ? take ({ 7, 6 }) : take ({ 7, 8, 6 });
+    c.seventh = take ({ 10, 11 });
+    if (c.seventh < 0) c.seventh = take ({ 9 }); // 6ª o 7ª disminuida
+    if (c.third < 0)   c.sus = take ({ 5, 2 });
+    c.tensions = rest;
+    return c;
+}
+
+/** Acorde de unas notas tocadas (RF-MID-02): tríadas, cuatriadas, sus, add, quintas e inversiones. Sin raíz si no lo es.
+    Entre acordes con las mismas notas (Do6 y Lam7) decide el bajo. */
+inline Chord identify (PcMask notes, int bass) noexcept
+{
+    const int n = countBits (notes);
+    Chord best;
+    float most = -100.0f;
+    for (int r = 0; r < 12; ++r)
+    {
+        if (! has (notes, r))
+            continue;
+        const auto c = chordFrom (r, bass, notes);
+        if (n < 3 && ! (n == 2 && c.fifth == 7))
+            continue;
+        float s = pcOf (bass) == r ? 1.5f : 0.0f;
+        s += c.third >= 0 ? 4.0f : c.sus == 5 ? 2.0f : c.sus == 2 ? 1.5f : -2.0f;
+        s += c.fifth == 7 ? 3.0f : c.fifth == 6 ? 1.5f : c.fifth == 8 ? 1.0f : -1.0f;
+        s += c.seventh < 0 ? 0.0f : c.seventh >= 10 || c.fifth == 6 ? 1.0f : 0.2f;
+        for (int i = 1; i < 12; ++i)
+            if (has (c.tensions, i)) s -= i == 2 ? 0.4f : 1.3f;
+        if (s > most)
+        {
+            most = s;
+            best = c;
+        }
+    }
+    return best;
+}
+
+/** Nombre que `parseChord` vuelve a leer igual: Am7, F/A, C9, G7sus4, Bm7b5. */
+inline std::string chordName (const Chord& c)
+{
+    if (! c.valid())
+        return "N.C.";
+    std::string s = pcName (c.root);
+    const size_t bare = s.size();
+    // Pegado a la raíz, «b5» se leería como otra nota (Cb5): entre paréntesis.
+    const auto add = [&] (const std::string& what) { s += s.size() == bare && (what[0] == 'b' || what[0] == '#') ? "(" + what + ")" : what; };
+    auto rest = c.tensions;
+    const auto take = [&rest] (int i) {
+        const bool there = has (rest, i);
+        rest = (PcMask) (rest & ~bit (i));
+        return there;
+    };
+    const bool dim = c.third == 3 && c.fifth == 6 && (c.seventh < 0 || c.seventh == 9);
+    if (dim)
+        s += c.seventh == 9 ? "dim7" : "dim";
+    else
+    {
+        if (c.third == 3) s += "m";
+        if (c.seventh == 9) s += "6";
+        else if (c.seventh >= 10)
+        {
+            if (c.seventh == 11) s += c.third == 3 ? "Maj" : "maj";
+            s += take (2) ? "9" : "7";
+        }
+        else if (c.third < 0 && c.sus < 0 && c.fifth == 7) s += "5";
+        if (c.sus >= 0) s += c.sus == 5 ? "sus4" : "sus2";
+        if (c.fifth == 6) add ("b5");
+        if (c.fifth == 8) add (c.third == 4 && c.seventh < 0 ? "aug" : "#5");
+        if (c.fifth < 0) s += "no5";
+        if (c.third < 0 && c.sus < 0 && (c.fifth != 7 || c.seventh >= 0)) s += "no3";
+    }
+    static constexpr struct { int i; const char* name; } added[] = { { 1, "b9" }, { 2, "add9" }, { 3, "#9" }, { 5, "add11" }, { 6, "#11" }, { 8, "b13" }, { 9, "add13" } };
+    for (const auto& a : added)
+        if (take (a.i)) add (a.name);
+    if (c.bass >= 0 && c.bass != c.root)
+        s += std::string ("/") + pcName (c.bass);
+    return s;
 }
 
 //==============================================================================

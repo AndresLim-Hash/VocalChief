@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
-project(VocalChief VERSION 0.10.0 LANGUAGES C CXX)
+project(VocalChief VERSION 0.11.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -54,9 +54,11 @@ juce_add_plugin(VocalChief
 set(VC_PLUGIN_SOURCES
     src/plugin/PluginProcessor.cpp
     src/plugin/TrackMode.cpp
+    src/plugin/HarmonyBook.cpp
     src/link/MasterLink.cpp
     src/ui/Help.cpp
     src/ui/NoteEditor.cpp
+    src/ui/ChordPanel.cpp
     src/ui/PluginEditor.cpp)
 
 set(VC_JUCE_DEFS

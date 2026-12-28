@@ -137,6 +137,7 @@ void NoteEditor::refresh()
         if (l == nullptr || list == nullptr || l->size() != list->size()) chosen.clear();
         list = l;
     }
+    updateMap();
     // Con la canción en marcha, la vista sigue al cursor salvo que se esté tocando.
     if (score != nullptr && isPlaying() && drag == Drag::None && juce::Time::getMillisecondCounter() - lastTouch > 3000)
     {
@@ -148,9 +149,19 @@ void NoteEditor::refresh()
     repaint();
 }
 
+void NoteEditor::updateMap()
+{
+    if (mappedList == list && mappedLayer == layer)
+        return;
+    map = mapShown();
+    mappedList = list;
+    mappedLayer = layer;
+}
+
 void NoteEditor::setLayer (int l)
 {
     layer = juce::jlimit (0, 4, l);
+    updateMap();
     centreOnNotes();
     updateControls();
     repaint();
@@ -239,7 +250,7 @@ void NoteEditor::updateControls()
 }
 
 //==============================================================================
-int NoteEditor::shownNote (const Track::EditNote& n) const { return layer == 0 ? n.sung.midi : Track::noteFor (settings, layer - 1, n); }
+int NoteEditor::shownNote (const Track::EditNote& n) const { return layer == 0 ? n.sung.midi : Track::noteFor (settings, *score, layer - 1, n, map); }
 
 bool NoteEditor::touched (const Track::EditNote& n) const
 {
@@ -290,6 +301,14 @@ int NoteEditor::noteAt (juce::Point<float> p) const
         return -1;
     for (int i = 0; i < (int) list->size(); ++i)
         if (shownNote ((*list)[(size_t) i]) >= 0 && boxOf (i).expanded (1.0f, 2.0f).contains (p)) return i;
+    if (layer > 0) // los demás trozos de una nota partida por un cambio de acorde
+    {
+        const double frame = secondsAt (p.x) / score->contour.hop;
+        const int there = (int) (map.empty() ? frame : vc::track::detail::at (map, frame));
+        for (int i = 0; i < (int) list->size(); ++i)
+            for (const auto& piece : Track::pieces (settings, *score, layer - 1, (*list)[(size_t) i], map))
+                if (piece.note >= 0 && there >= piece.first && there <= piece.last && std::abs (p.y - yOf (piece.note)) < 0.5f * (float) noteHeight + 2.0f) return i;
+    }
     return -1;
 }
 
@@ -298,6 +317,7 @@ void NoteEditor::commit (List next, bool keepSelection)
     if (! keepSelection) chosen.clear();
     track.edit (std::move (next));
     list = track.notes();
+    updateMap();
     lastTouch = juce::Time::getMillisecondCounter();
     updateControls();
     repaint();
@@ -335,7 +355,7 @@ void NoteEditor::moveSelection (int semitones)
             n.corrected = to != juce::roundToInt (n.sung.centre - score->tuning);
         }
         else // de vuelta en la nota propuesta, deja de estar fijada y vuelve a seguir a la tonalidad y al intervalo
-            n.voice[(size_t) (layer - 1)].note = to == Track::proposal (settings, layer - 1, n.sung.midi) ? -1 : to;
+            n.voice[(size_t) (layer - 1)].note = to == Track::noteFor (settings, *score, layer - 1, n, map, true) ? -1 : to;
     }
     commit (std::move (next));
 }
@@ -621,12 +641,7 @@ void NoteEditor::paint (juce::Graphics& g)
     {
         juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (roll);
-        if (mappedList != list || mappedLayer != layer)
-        {
-            map = mapShown();
-            mappedList = list;
-            mappedLayer = layer;
-        }
+        updateMap();
         bool sings = list->empty();
         for (int i = 0; i < (int) list->size(); ++i)
         {
@@ -647,7 +662,19 @@ void NoteEditor::paint (juce::Graphics& g)
             const auto& e = n.voice[(size_t) std::max (0, layer - 1)];
             const bool on = chosen.count (i) > 0;
             const int shift = on && drag == Drag::Move ? dragShift : 0;
-            const auto box = boxOf (i, shift).reduced (0.5f);
+            // Donde el acorde cambia a mitad de la nota, se ve cada trozo en su altura.
+            const auto parts = layer == 0 || shift != 0 ? std::vector<Track::Piece> { { n.sung.first, n.sung.last, note } }
+                                                        : Track::pieces (settings, *score, layer - 1, n, map);
+            const auto whole = boxOf (i, shift).reduced (0.5f);
+            for (size_t part = 0; part < parts.size(); ++part)
+            {
+            const auto& piece = parts[part];
+            if (piece.note < 0)
+                continue;
+            const auto placed = [&] (int frame) { return (map.empty() ? frame : vc::track::detail::outOf (map, frame)) * hop; };
+            const double partFrom = part == 0 ? from + time.on : placed (piece.first), partTo = part + 1 == parts.size() ? to + time.off : placed (piece.last + 1);
+            const auto box = parts.size() == 1 ? whole
+                                               : juce::Rectangle<float> (xOf (partFrom), yOf (piece.note + 0.5), std::max (3.0f, (float) ((partTo - partFrom) * scale) - 1.0f), (float) noteHeight).reduced (0.5f);
             if (e.mute && layer > 0)
             {
                 g.setColour (colour.withAlpha (0.5f));
@@ -664,7 +691,7 @@ void NoteEditor::paint (juce::Graphics& g)
                 g.setColour (Theme::text);
                 g.drawRoundedRectangle (box, 3.0f, 1.5f);
             }
-            if (touched (n)) // retocada: esquina marcada
+            if (touched (n) && part == 0) // retocada: esquina marcada
             {
                 g.setColour (Theme::warning);
                 g.fillEllipse (box.getX() + 2.0f, box.getY() + 2.0f, 4.0f, 4.0f);
@@ -672,11 +699,11 @@ void NoteEditor::paint (juce::Graphics& g)
 
             // Altura dentro de la nota, con su vibrato.
             const float keep = layer == 0 ? 1.0f : (1.0f - settings.hardness) * e.vibrato;
-            const float base = layer == 0 ? 0.0f : (float) (note + shift) - n.sung.centre + score->tuning + (n.corrected ? 0.0f : (0.5f - 0.5f * settings.hardness) * (n.sung.centre - (float) n.sung.midi - score->tuning));
+            const float base = layer == 0 ? 0.0f : (float) (piece.note + shift) - n.sung.centre + score->tuning + (n.corrected ? 0.0f : (0.5f - 0.5f * settings.hardness) * (n.sung.centre - (float) n.sung.midi - score->tuning));
             const int jump = std::max (1, (int) (1.0 / (hop * scale)));
             juce::Path line;
             bool open = false;
-            const int begin = juce::roundToInt ((from + time.on) / hop), end = juce::roundToInt ((to + time.off) / hop);
+            const int begin = juce::roundToInt (partFrom / hop), end = juce::roundToInt (partTo / hop);
             for (int f = std::max ({ 0, begin, (int) (viewStart / hop) }); f < end && f * hop <= viewEnd; f += jump)
             {
                 const int source = map.empty() || f >= (int) map.size() ? f : juce::roundToInt (map[(size_t) f]);
@@ -689,7 +716,7 @@ void NoteEditor::paint (juce::Graphics& g)
             }
             g.setColour (Theme::text.withAlpha (e.mute && layer > 0 ? 0.25f : 0.9f));
             g.strokePath (line, juce::PathStrokeType (1.2f));
-            if (on && drag == Drag::Time)
+            if (on && drag == Drag::Time && part == 0)
             {
                 g.setFont (Theme::font (12.0f, true));
                 g.setColour (Theme::text);
@@ -701,6 +728,7 @@ void NoteEditor::paint (juce::Graphics& g)
                 g.setFont (Theme::font (12.0f, true));
                 g.setColour (Theme::text);
                 g.drawText (Theme::noteName (note + shift), (int) box.getX(), (int) box.getY() - 16, 60, 15, juce::Justification::centredLeft);
+            }
             }
         }
         if (drag == Drag::Box)
@@ -718,7 +746,7 @@ void NoteEditor::paint (juce::Graphics& g)
             g.fillRect (xOf (at), area.getY(), 1.5f, area.getHeight());
         }
         if (! sings)
-            notice = "H" + juce::String (layer) + u8 (" no canta: vuelve y elige Diatónico o Intervalo fijo en su panel");
+            notice = "H" + juce::String (layer) + u8 (" no canta: vuelve y elige su modo. En MIDI, reproduce la canción una vez para que lleguen sus notas");
         else if (list->empty())
             notice = u8 ("No se han encontrado notas en esta voz");
     }

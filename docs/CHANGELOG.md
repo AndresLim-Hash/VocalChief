@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.11.0] 28-12-2026: acordes y melodía para las armonías (P5, D-084)
+- Botón «Acordes»: las voces en Diatónico se ajustan al acorde, en LIVE y en Pista. Fuentes: escritos, MIDI, Live (MASTER LINK) y de oído por el sidechain. «El mejor disponible» usa MIDI, escritos, Live y oído, en ese orden. Sustituye al interruptor «Acordes de Live»; los proyectos anteriores se convierten solos.
+- Progresión escrita: un acorde por compás o varios entre barras, duración en pulsos, repetición, y nombres ingleses o españoles. También se puede soltar un archivo .mid en la ventana.
+- «Escribir lo recibido» pasa a texto lo que ha llegado, para corregirlo. «Buscar tonalidad» la propone a partir de los acordes y las notas.
+- En Pista, una nota larga cambia a mitad si cambia el acorde, y las voces en modo MIDI cantan la melodía de un clip. Lo que llega por MIDI, Live o de oído se usa después de reproducir la canción una vez.
+- Corregido: una nota estirada más del doble no sonaba exactamente igual en cada cálculo.
+- Sin acordes, el sonido es idéntico bit a bit al de la 0.10.0 (Pista sin retoques y LIVE, 6 voces reales).
+- VcHostTests: 218 comprobaciones. Sin instalar, sin probar en Ableton y sin escucha.
+
 ## [0.10.0] 28-12-2026: mover y alargar notas en Pista (P4, D-083)
 - En el editor de notas: arrastrar una nota a los lados la mueve; por un extremo, la alarga o la acorta. Las flechas izquierda y derecha la mueven 10 ms (50 con Mayús); con Ctrl, solo su final.
 - Las notas ligadas comparten borde: al mover el paso, una se alarga y la otra se acorta.

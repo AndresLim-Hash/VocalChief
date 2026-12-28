@@ -15,8 +15,7 @@ void VocalChiefEditor::addTooltips()
     scale.box.setTooltip (u8 ("Mayor o menor. La siguen las voces en modo Diatónico."));
     keyFromLive.box.setTooltip (u8 ("Sigue la tonalidad y la escala de Ableton Live. Necesita MASTER LINK en una pista MIDI del proyecto: "
                                     "se instala con VocalChief, búscalo en el navegador de Live."));
-    chordsFromLive.box.setTooltip (u8 ("Las voces en modo Diatónico se ajustan al acorde que suena en Live. En MASTER LINK, elige en ACORDES la pista MIDI que los toca. "
-                                       "Con la canción parada manda la escala."));
+    chordsButton.setTooltip (u8 ("Las voces en modo Diatónico se ajustan a los acordes: escritos, por MIDI, de Live o de oído."));
     reg.box.setTooltip (u8 ("Elige la más aguda que cubra tu voz: cuanto más aguda, antes llegan las armonías. Cambia al parar la canción."));
     midiMode.box.setTooltip (u8 ("Para las voces en modo MIDI. Un canal por altura: la nota más aguda va a la primera voz. "
                                  "Canales 1-4: cada canal lleva una voz."));
@@ -70,6 +69,7 @@ void VocalChiefEditor::helpMenu()
     m.addItem (1, "Visita guiada");
     m.addItem (2, "Ableton Live y MASTER LINK");
     m.addItem (3, "Editor de notas", noteEditor.isVisible());
+    m.addItem (6, "Acordes");
     m.addSeparator();
     m.addItem (4, u8 ("Guía (PDF)"), manual() != juce::File());
     m.addSeparator();
@@ -77,6 +77,7 @@ void VocalChiefEditor::helpMenu()
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (helpButton), [w = juce::Component::SafePointer<VocalChiefEditor> (this)] (int r) {
         if (w == nullptr) return;
         if (r >= 1 && r <= 3) w->showHelp (r == 1 ? Topic::Tour : r == 2 ? Topic::Live : Topic::Notes);
+        if (r == 6) w->showHelp (Topic::Chords);
         if (r == 4) manual().startAsProcess();
     });
 }
@@ -85,6 +86,8 @@ void VocalChiefEditor::showHelp (Topic topic)
 {
     if (topic != Topic::Notes && noteEditor.isVisible())
         showNotes (false);
+    if ((topic == Topic::Chords) != chords.isVisible())
+        showChords (topic == Topic::Chords);
     guide.start (steps (topic), topic == Topic::Tour ? "Visita" : "Ayuda", topic == Topic::Live ? Theme::good : Theme::accent);
 }
 
@@ -101,15 +104,21 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
                                "Busca MASTER LINK en el navegador de Live, ponlo en una pista MIDI y enciende este botón.",
                                "MASTER LINK se instala con VocalChief y necesita Max for Live. La escala tiene que estar encendida en Live.");
     const auto chordStep = step ("ACORDES DE LIVE", "Las voces en modo Diatónico se ajustan además al acorde que suena en cada momento.",
-                                 [this] { return chordsFromLive.box.getBounds(); },
-                                 "En MASTER LINK, elige en ACORDES la pista MIDI que los toca. En Auto, la busca por su nombre.",
+                                 [this] { return chordsButton.getBounds(); },
+                                 "Pulsa Acordes y elige De Live. En MASTER LINK, elige en ACORDES la pista MIDI que los toca; en Auto, la busca por su nombre.",
                                  "Con la canción parada, o donde no hay acorde, manda la escala.");
     if (topic == Topic::Live)
-    {
-        std::vector<Guide::Step> t { keyStep };
-        if (! tracking) t.push_back (chordStep);
-        return t;
-    }
+        return { keyStep, chordStep };
+    if (topic == Topic::Chords)
+        return {
+            step ("DE DÓNDE SALEN", "Elige una fuente, o El mejor disponible: manda la primera que tenga acorde, en el orden de las filas de abajo.", [this] { return chords.sourceArea() + chords.getPosition(); }),
+            step ("ESCRIBIRLOS", "Un acorde por compás, o varios entre barras. Valen Am7 y Lam7.", [this] { return chords.writeArea() + chords.getPosition(); },
+                  "Escribe Am | F | C | G", "«:2» da la duración en pulsos y «%» repite."),
+            step ("EN LA CANCIÓN", "Una fila por fuente y, al final, los acordes que se usan.", [this] { return chords.songArea() + chords.getPosition(); },
+                  "", "En Pista, reproduce la canción una vez para que lleguen."),
+            step ("CORREGIR", "Escribir lo recibido los pasa a texto para que cambies los que no estén bien.", [this] { return chords.toolsArea() + chords.getPosition(); },
+                  "", "De oído se equivoca más que por MIDI: conviene revisarlo.")
+        };
     if (topic == Topic::Notes)
         return {
             step ("QUÉ NOTAS VES", "Voz enseña lo que has cantado; H1 a H4, lo que canta cada armonía.", zone ({ 20, 64, 236, 26 }),
@@ -140,7 +149,7 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
     t.push_back (step ("CADA ARMONÍA", "Cuatro voces, de H1 a H4. Cada una tiene su modo, su distancia a tu voz, su volumen y su sitio en el estéreo.",
                        [this] { return stripArea (0); },
                        "Pon H1 en Diatónico y elige «3ª arriba».",
-                       tracking ? "Diatónico sigue la tonalidad; Intervalo fijo sube o baja siempre lo mismo. En Pista, MIDI todavía no canta."
+                       tracking ? "Diatónico sigue la tonalidad; Intervalo fijo sube o baja siempre lo mismo. MIDI canta la melodía de un clip."
                                 : "Diatónico sigue la tonalidad; Intervalo fijo sube o baja siempre lo mismo; MIDI canta las notas que tocas."));
     t.push_back (step ("TONALIDAD", "La tonalidad de tu canción. Es lo primero que hay que poner: sin ella, las voces en Diatónico cantan notas que no son.", zone ({ 28, 438, 250, 28 })));
     t.push_back (keyStep);

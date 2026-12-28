@@ -27,13 +27,13 @@
 </ol>
 <figure class="anotada"><img src="capturas/live.png" alt="La ventana en modo LIVE">
 <!--MARCAS modo:1:i voz:2:200,14 conexiones:3:200,14 h1modo:4:i h1intervalo:5:i h1nivel:6:i live:7:152,11 acordes:8:148,11 tonalidad:9:i tesitura:10:i salida:11:i sonido:12:-12,12 ayuda:13:14,37-->
-<figcaption>1 Modo · 2 Lo que oye de tu voz · 3 Lo que llega del DAW · 4 Modo de cada voz · 5 Su intervalo · 6 Nivel y pan · 7 y 8 Seguir a Live · 9 Tonalidad · 10 Tesitura · 11 Salida · 12 Cómo suenan · 13 Ayuda</figcaption></figure>
+<figcaption>1 Modo · 2 Lo que oye de tu voz · 3 Lo que llega del DAW · 4 Modo de cada voz · 5 Su intervalo · 6 Nivel y pan · 7 Seguir la tonalidad de Live · 8 Acordes · 9 Tonalidad · 10 Tesitura · 11 Salida · 12 Cómo suenan · 13 Ayuda</figcaption></figure>
 
 <h2 class="cap" id="voces"><span class="n">2</span>Las cuatro voces</h2>
 <table><thead><tr><th>Modo</th><th>Qué canta la voz</th></tr></thead><tbody>
 <tr><td class="m">Diatónico</td><td>El intervalo elegido, contado en la escala: una 3ª es mayor o menor según la nota. Es lo habitual</td></tr>
 <tr><td class="m">Intervalo fijo</td><td>Siempre los mismos semitonos por encima o por debajo de ti</td></tr>
-<tr><td class="m">MIDI</td><td>La nota que tocas en un teclado o en un clip. Solo en LIVE</td></tr>
+<tr><td class="m">MIDI</td><td>La nota que tocas en un teclado o en un clip. En Pista, reproduce la canción una vez para que llegue</td></tr>
 <tr><td class="m">Apagada</td><td>Nada</td></tr>
 </tbody></table>
 <h3>Tocar las armonías con MIDI</h3>
@@ -56,7 +56,7 @@
 <li>Busca <strong>MASTER LINK</strong> en el navegador de Live y ponlo en una pista MIDI. <span class="res">Con uno por proyecto basta para todos los plugins Blackpanda.</span></li>
 <li>Enciende la escala en Live, arriba, junto al tempo, y elige la tuya.</li>
 <li>En VocalChief, enciende <span class="ctl">Tonalidad de Live</span>. <span class="res">La tonalidad pasa a verse en verde: es la de Live. Si la cambias allí, cambia aquí.</span></li>
-<li>Si quieres, enciende también <span class="ctl">Acordes de Live</span>, y en <span class="tab">ACORDES</span>, dentro de MASTER LINK, elige la pista MIDI que los toca. <span class="res">Las voces en Diatónico se ajustan al acorde de cada momento.</span></li>
+<li>Si quieres, pulsa <span class="ctl">Acordes</span> y elige <span class="ctl">De Live</span>. En <span class="tab">ACORDES</span>, dentro de MASTER LINK, elige la pista MIDI que los toca. <span class="res">Las voces en Diatónico se ajustan al acorde de cada momento.</span></li>
 </ol>
 <figure class="media"><img src="capturas/masterlink.png" alt="VocalChief siguiendo la tonalidad de Live"><figcaption>La tonalidad en verde es la de Live.</figcaption></figure>
 <table><thead><tr><th>El botón dice…</th><th>Qué hacer</th></tr></thead><tbody>
@@ -67,9 +67,23 @@
 <div class="caja limite"><span class="et">Ten en cuenta</span><ul>
 <li>Lo pone el instalador de VocalChief y necesita Max for Live, que viene con Live Suite.</li>
 <li>Las escalas de siete notas se usan tal cual. Las demás, como la pentatónica o la de blues, pasan a mayor o menor.</li>
-<li>Los acordes solo se siguen en modo LIVE y con la canción en marcha. Donde no hay acorde, manda la escala.</li></ul></div>
+<li>Los acordes se siguen con la canción en marcha. Donde no hay acorde, manda la escala.</li></ul></div>
 
-<h2 class="cap" id="pista"><span class="n">4</span>Armonizar una voz grabada</h2>
+<h2 class="cap" id="acordes"><span class="n">4</span>Seguir los acordes</h2>
+<p class="entradilla">Con <span class="ctl">Acordes</span>, las voces en Diatónico se ajustan al acorde de cada momento. Vale para LIVE y para Pista.</p>
+<figure class="media"><img src="capturas/acordes.png" alt="La ventana de acordes"><figcaption>Una fila por fuente. Abajo, los acordes que se usan.</figcaption></figure>
+<table><thead><tr><th>Fuente</th><th>Qué hacer</th></tr></thead><tbody>
+<tr><td class="m">Escritos</td><td>Escribe la progresión: <kbd>Am | F G | C</kbd>. Un acorde por compás, o varios entre barras</td></tr>
+<tr><td class="m">MIDI</td><td>Envía a VocalChief la pista que toca los acordes, o suelta un archivo .mid en la ventana</td></tr>
+<tr><td class="m">De Live</td><td>Los da MASTER LINK: capítulo 3</td></tr>
+<tr><td class="m">De oído</td><td>Elige la pista de guitarra o piano como sidechain de VocalChief</td></tr>
+<tr><td class="m">El mejor disponible</td><td>Usa el primero que haya: MIDI, escritos, Live y de oído</td></tr>
+</tbody></table>
+<p>Al escribir, <kbd>C:2</kbd> dura dos pulsos, <kbd>%</kbd> repite lo anterior y <kbd>-</kbd> deja un hueco sin acorde. También valen Lam7 y Sol.</p>
+<div class="caja prueba"><span class="et">Corrige lo que oye</span><p>De oído acierta a menudo en rock y pop, y falla más en jazz y funk. <span class="ctl">Escribir lo recibido</span> lo pasa a texto para que cambies lo que esté mal. <span class="ctl">Buscar tonalidad</span> propone la de la canción.</p></div>
+<div class="caja limite"><span class="et">En modo Pista</span><p>Reproduce la canción una vez para que lleguen el MIDI, Live o el audio. Las armonías se calculan al parar.</p></div>
+
+<h2 class="cap" id="pista"><span class="n">5</span>Armonizar una voz grabada</h2>
 <p class="entradilla">Duplica la pista de la voz y pon VocalChief en la copia: por defecto, esa pista canta solo las armonías.</p>
 <ol class="pasos">
 <li>Cambia el modo a <span class="ctl">Pista</span>.</li>
@@ -86,7 +100,7 @@
 </tbody></table>
 <div class="caja atencion"><span class="et">Si cambias el tempo o mueves la voz</span><p>Vuelve a capturar: las armonías se quedan donde estaba la voz. La captura se guarda dentro del proyecto.</p></div>
 
-<h2 class="cap" id="notas"><span class="n">5</span>Corregir notas</h2>
+<h2 class="cap" id="notas"><span class="n">6</span>Corregir notas</h2>
 <p class="entradilla">En modo Pista, <span class="ctl">Editar notas</span> enseña lo que canta cada voz sobre un teclado.</p>
 <figure><img src="capturas/notas.png" alt="El editor de notas"><figcaption>La armonía H1. De fondo, la voz cantada.</figcaption></figure>
 <table><thead><tr><th>Para…</th><th>Haz esto</th></tr></thead><tbody>
@@ -102,13 +116,13 @@
 <tr><td class="m">Volver atrás</td><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> con el editor abierto. El deshacer del DAW no ve estos cambios</td></tr>
 </tbody></table>
 
-<h2 class="cap" id="ayuda"><span class="n">6</span>Si algo no va</h2>
+<h2 class="cap" id="ayuda"><span class="n">7</span>Si algo no va</h2>
 <table><thead><tr><th>Qué pasa</th><th>Qué mirar</th></tr></thead><tbody>
 <tr><td class="m">No hay armonías</td><td>Que en <span class="tab">VOZ PRINCIPAL</span> salga una nota. Si pone Silencio, baja la <span class="ctl">Puerta</span> o sube la entrada</td></tr>
 <tr><td class="m">Cantan notas que no son</td><td>La tonalidad. Si la nota de tu voz también sale mal, la pista lleva algo más que la voz</td></tr>
 <tr><td class="m">En Pista no suena nada</td><td>Que ponga Lista, y que la canción pase por donde se capturó la voz</td></tr>
 <tr><td class="m">La pista ya no coincide</td><td>Has movido o cambiado la voz: vuelve a capturar</td></tr>
-<tr><td class="m">Una voz en MIDI calla</td><td>Que en <span class="tab">CONEXIONES</span> lleguen notas. En modo Pista, MIDI todavía no canta</td></tr>
+<tr><td class="m">Una voz en MIDI calla</td><td>Que en <span class="tab">CONEXIONES</span> lleguen notas. En modo Pista, reproduce la canción una vez</td></tr>
 <tr><td class="m">Cambio la tesitura y no pasa nada</td><td>Se aplica al parar la canción</td></tr>
 <tr><td class="m">MASTER LINK no sale en Live</td><td>Hace falta Max for Live. Si lo tienes, arrástralo a una pista MIDI desde la carpeta <strong>MASTER LINK</strong>, donde está instalado VocalChief</td></tr>
 <tr><td class="m">No aparece en el DAW</td><td>Vuelve a escanear los plugins. Está en Blackpanda, entre los efectos de audio</td></tr>

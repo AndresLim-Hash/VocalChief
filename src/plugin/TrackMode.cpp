@@ -204,7 +204,7 @@ struct Worker : juce::Thread
 
 bool TrackMode::Settings::operator== (const Settings& o) const
 {
-    if (enabled != o.enabled || ! (scale == o.scale) || hardness != o.hardness || variation != o.variation)
+    if (enabled != o.enabled || ! (scale == o.scale) || hardness != o.hardness || variation != o.variation || harmony != o.harmony || start != o.start)
         return false;
     for (size_t v = 0; v < voices.size(); ++v)
         if (voices[v].mode != o.voices[v].mode || voices[v].semitones != o.voices[v].semitones || voices[v].degrees != o.voices[v].degrees)
@@ -404,18 +404,103 @@ void TrackMode::useStoredNotes()
     setNotes (std::make_shared<const NoteList> (l.empty() ? tune->automatic : std::move (l)));
 }
 
-int TrackMode::proposal (const Settings& s, int voice, int sung)
+TrackMode::Settings TrackMode::settings() const
+{
+    auto s = read();
+    const juce::ScopedLock sl (inputLock);
+    s.start = savedStart;
+    return s;
+}
+
+int TrackMode::proposal (const Settings& s, int voice, int sung, double seconds)
 {
     const auto& u = s.voices[(size_t) voice];
-    if (u.mode == VoiceMode::Fixed)    return sung + u.semitones;
-    if (u.mode == VoiceMode::Diatonic) return harmony::diatonic (sung, u.degrees, s.scale);
+    switch (u.mode)
+    {
+        case VoiceMode::Off:   return -1;
+        case VoiceMode::Fixed: return sung + u.semitones;
+        case VoiceMode::Diatonic:
+        {
+            // Como en LIVE: con acorde, él decide la especie del intervalo; sin acorde, la escala.
+            const auto* c = s.harmony != nullptr ? harmony::spanAt (s.harmony->chords, seconds) : nullptr;
+            return c != nullptr ? harmony::chromatic (sung, u.degrees, c->chord, s.scale) : harmony::diatonic (sung, u.degrees, s.scale);
+        }
+        case VoiceMode::Midi:
+        {
+            const auto* n = s.harmony != nullptr ? harmony::spanAt (s.harmony->melody[(size_t) voice], seconds) : nullptr;
+            if (n == nullptr) return -1;
+            int note = n->note;
+            while (note - sung > 24) note -= 12; // más de dos octavas ya no suena a voz
+            while (sung - note > 24) note += 12;
+            return note;
+        }
+    }
     return -1;
 }
 
-int TrackMode::noteFor (const Settings& s, int voice, const EditNote& n)
+std::vector<TrackMode::Piece> TrackMode::pieces (const Settings& s, const Score& score, int voice, const EditNote& n, const std::vector<double>& map, bool automatic)
 {
-    const int automatic = proposal (s, voice, n.sung.midi), fixed = n.voice[(size_t) voice].note;
-    return automatic >= 0 && fixed >= 0 ? fixed : automatic;
+    const int first = n.sung.first, last = n.sung.last, fixed = n.voice[(size_t) voice].note;
+    const auto mode = s.voices[(size_t) voice].mode;
+    if (mode == VoiceMode::Off)
+        return { { first, last, -1 } };
+    if (fixed >= 0 && ! automatic)
+        return { { first, last, fixed } };
+    // Los acordes van con la canción: en una nota movida cuenta dónde suena, no dónde se cantó.
+    const double hop = score.contour.hop;
+    auto when = [&] (double sung) { return s.start + (map.empty() ? sung : track::detail::outOf (map, sung)) * hop; };
+    const double from = when (first), to = when (last + 1);
+    std::vector<int> cuts { first };
+    auto cutAt = [&] (double seconds) {
+        if (seconds <= from || seconds >= to) return;
+        const double there = (seconds - s.start) / hop;
+        const int f = juce::roundToInt (map.empty() ? there : (double) track::detail::at (map, there));
+        if (f > first && f <= last) cuts.push_back (f);
+    };
+    auto cutSpans = [&] (const auto& spans) {
+        auto i = std::partition_point (spans.begin(), spans.end(), [&] (const auto& c) { return c.to <= from; });
+        for (; i != spans.end() && i->from < to; ++i) { cutAt (i->from); cutAt (i->to); }
+    };
+    if (s.harmony != nullptr && mode == VoiceMode::Diatonic) cutSpans (s.harmony->chords);
+    if (s.harmony != nullptr && mode == VoiceMode::Midi)     cutSpans (s.harmony->melody[(size_t) voice]);
+    std::sort (cuts.begin(), cuts.end());
+    cuts.erase (std::unique (cuts.begin(), cuts.end()), cuts.end());
+
+    std::vector<Piece> out;
+    for (size_t i = 0; i < cuts.size(); ++i)
+    {
+        const int end = i + 1 < cuts.size() ? cuts[i + 1] - 1 : last;
+        out.push_back ({ cuts[i], end, proposal (s, voice, n.sung.midi, 0.5 * (when (cuts[i]) + when (end + 1))) });
+    }
+    // Se unen los iguales, y los trozos de menos de 120 ms pasan al vecino más largo: quien canta se adelanta o se retrasa un poco al acorde.
+    auto length = [&] (const Piece& p) { return when (p.last + 1) - when (p.first); };
+    for (;;)
+    {
+        for (size_t i = 1; i < out.size();)
+            if (out[i].note == out[i - 1].note)
+            {
+                out[i - 1].last = out[i].last;
+                out.erase (out.begin() + (long) i);
+            }
+            else ++i;
+        const auto least = std::min_element (out.begin(), out.end(), [&] (const auto& a, const auto& b) { return length (a) < length (b); });
+        if (out.size() < 2 || length (*least) >= 0.12)
+            return out;
+        const bool right = least == out.begin() || (least + 1 != out.end() && length (*(least + 1)) > length (*(least - 1)));
+        least->note = right ? (least + 1)->note : (least - 1)->note;
+    }
+}
+
+int TrackMode::noteFor (const Settings& s, const Score& score, int voice, const EditNote& n, const std::vector<double>& map, bool automatic)
+{
+    int note = -1, most = 0;
+    for (const auto& p : pieces (s, score, voice, n, map, automatic))
+        if (p.note >= 0 && p.last - p.first + 1 > most)
+        {
+            note = p.note;
+            most = p.last - p.first + 1;
+        }
+    return note;
 }
 
 bool TrackMode::cut (NoteList& l, const Score& s, int index, int frame)
@@ -569,7 +654,7 @@ void TrackMode::run()
         if (asked > 0 && ! cancel.load())
             pending -= asked;
 
-        const auto s = read();
+        const auto s = settings();
         const auto* now = current.load();
         const bool stale = s.enabled && hasSource.load()
                         && (now == nullptr || ! (now->settings == s) || notesDone.load() != notesAsked.load() || renderedRate != rate.load() || renderedStart != start);
@@ -810,31 +895,44 @@ track::VoicePlan TrackMode::planFor (const Settings& s, const NoteList& l, int v
     const int frames = (int) contour.pitch.size();
     std::vector<track::Note> sung;
     std::vector<track::Goal> goals;
+    std::vector<VoiceEdit> edits; // de cada trozo
     bool gains = false, timbres = false;
+    track::VoicePlan p;
+    p.map = timeMap (l, *tune, voice);
     for (const auto& n : l)
     {
         const auto& e = n.voice[(size_t) voice];
-        const int note = noteFor (s, voice, n);
-        sung.push_back (n.sung);
-        goals.push_back ({ (float) note, (1.0f - s.hardness) * e.vibrato, n.corrected ? 1.0f : 0.5f + 0.5f * s.hardness,
-                           n.corrected || note != proposal (s, voice, n.sung.midi) });
-        gains = gains || e.gain != 0.0f || e.mute;
-        timbres = timbres || e.timbre != 0.0f;
+        const auto parts = pieces (s, *tune, voice, n, p.map);
+        const bool touched = n.corrected || (e.note >= 0 && e.note != noteFor (s, *tune, voice, n, p.map, true));
+        for (size_t i = 0; i < parts.size(); ++i)
+        {
+            // Un trozo callado lleva la altura del vecino, para que el paso a él no se oiga.
+            int note = parts[i].note;
+            if (note < 0 && i > 0) note = parts[i - 1].note;
+            if (note < 0 && i + 1 < parts.size()) note = parts[i + 1].note;
+            auto part = n.sung;
+            part.first = parts[i].first;
+            part.last = parts[i].last;
+            sung.push_back (part);
+            goals.push_back ({ (float) (note >= 0 ? note : n.sung.midi), (1.0f - s.hardness) * e.vibrato, n.corrected ? 1.0f : 0.5f + 0.5f * s.hardness, touched || parts.size() > 1 });
+            edits.push_back (e);
+            edits.back().mute = e.mute || parts[i].note < 0;
+            gains = gains || e.gain != 0.0f || edits.back().mute;
+            timbres = timbres || e.timbre != 0.0f;
+        }
     }
-    track::VoicePlan p;
     p.shift = track::shiftCurve (contour, sung, goals);
     const auto border = track::borders (sung, frames);
     const int ramp = std::max (1, juce::roundToInt (0.01 / contour.hop));
     auto fill = [&] (std::vector<float>& out, auto&& value) {
         out.assign ((size_t) frames, 1.0f);
-        for (size_t k = 0; k < l.size(); ++k)
-            std::fill (out.begin() + border[k], out.begin() + border[k + 1], value (l[k].voice[(size_t) voice]));
+        for (size_t k = 0; k < edits.size(); ++k)
+            std::fill (out.begin() + border[k], out.begin() + border[k + 1], value (edits[k]));
         track::detail::boxSmooth (out, ramp);
     };
     if (gains)   fill (p.gain, [] (const VoiceEdit& e) { return e.mute ? 0.0f : std::pow (10.0f, e.gain / 20.0f); });
     if (timbres) fill (p.timbre, [] (const VoiceEdit& e) { return std::pow (2.0f, e.timbre / 12.0f); });
 
-    p.map = timeMap (l, *tune, voice);
     if (! p.map.empty())
     {
         // Todo pasa a tramas de salida, y el vibrato de las notas estiradas conserva su velocidad.
@@ -845,10 +943,10 @@ track::VoicePlan TrackMode::planFor (const Settings& s, const NoteList& l, int v
                 for (int i = 0; i < frames; ++i) there[(size_t) i] = track::detail::at (*curve, p.map[(size_t) i]);
                 *curve = std::move (there);
             }
-        const auto extra = track::steadyMotion (contour, sung, p.map);
+        const auto extra = track::steadyMotion (contour, sungNotes (l), p.map);
         for (int i = 0, k = 0; i < frames; ++i)
         {
-            while (k + 1 < (int) l.size() && p.map[(size_t) i] >= border[(size_t) k + 1]) ++k;
+            while (k + 1 < (int) goals.size() && p.map[(size_t) i] >= border[(size_t) k + 1]) ++k;
             p.shift[(size_t) i] += goals[(size_t) k].keep * extra[(size_t) i];
         }
     }
@@ -879,14 +977,30 @@ void TrackMode::renderVoices (const Settings& s)
     next->start = std::llround (start * to);
     next->reference = sameSource ? old->reference : std::make_shared<const std::vector<float>> (resampled (source.x, source.rate, to));
 
-    auto sings = [&] (size_t v) { return s.voices[v].mode == VoiceMode::Fixed || s.voices[v].mode == VoiceMode::Diatonic; };
+    auto sings = [&] (size_t v) {
+        if (s.voices[v].mode != VoiceMode::Midi)
+            return s.voices[v].mode != VoiceMode::Off;
+        return (s.harmony != nullptr && ! s.harmony->melody[v].empty())
+            || std::any_of (now->begin(), now->end(), [v] (const auto& n) { return n.voice[v].note >= 0; });
+    };
+    auto sample = [&] (double seconds) { return next->start + std::llround (seconds * to); };
     for (const auto& n : *now)
+        next->spans[0].push_back ({ sample (n.sung.first * contour.hop), sample ((n.sung.last + 1) * contour.hop), n.sung.midi });
+    for (size_t v = 0; v < (size_t) numVoices; ++v)
     {
-        auto span = [&] (track::NoteTime t, int note) {
-            return Span { next->start + std::llround ((n.sung.first * contour.hop + t.on) * to), next->start + std::llround (((n.sung.last + 1) * contour.hop + t.off) * to), note };
-        };
-        next->spans[0].push_back (span ({}, n.sung.midi));
-        for (size_t v = 0; v < (size_t) numVoices; ++v) next->spans[v + 1].push_back (span (n.voice[v].time, sings (v) && ! n.voice[v].mute ? noteFor (s, (int) v, n) : -1));
+        const auto map = timeMap (*now, *sc, (int) v);
+        for (const auto& n : *now)
+        {
+            const auto parts = pieces (s, *sc, (int) v, n, map);
+            for (size_t i = 0; i < parts.size(); ++i)
+            {
+                // Los extremos, de los retoques; los cortes de dentro, del mapa.
+                const double from = i == 0 ? n.sung.first * contour.hop + n.voice[v].time.on : (map.empty() ? parts[i].first : track::detail::outOf (map, parts[i].first)) * contour.hop;
+                const double until = i + 1 == parts.size() ? (n.sung.last + 1) * contour.hop + n.voice[v].time.off
+                                                           : (map.empty() ? parts[i].last + 1 : track::detail::outOf (map, parts[i].last + 1)) * contour.hop;
+                next->spans[v + 1].push_back ({ sample (from), sample (until), sings (v) && ! n.voice[v].mute ? parts[i].note : -1 });
+            }
+        }
     }
 
     std::atomic<int> left { 0 };
@@ -898,11 +1012,13 @@ void TrackMode::renderVoices (const Settings& s)
         // El método depende de la propuesta, no de los retoques: mover una nota no cambia el sonido de las demás.
         double mean = 0.0, length = 1e-9;
         for (const auto& n : sc->automatic)
-        {
-            const double frames = n.sung.last - n.sung.first + 1;
-            mean += (proposal (s, (int) v, n.sung.midi) - n.sung.midi) * frames;
-            length += frames;
-        }
+            for (const auto& p : pieces (s, *sc, (int) v, n))
+                if (p.note >= 0)
+                {
+                    const double frames = p.last - p.first + 1;
+                    mean += (p.note - n.sung.midi) * frames;
+                    length += frames;
+                }
         auto made = std::make_shared<Made>();
         made->plan = planFor (s, *now, (int) v);
         made->method = mean / length <= -9.5 ? track::Method::Psola : track::Method::Hq; // D-080
@@ -970,7 +1086,7 @@ void TrackMode::renderVoices (const Settings& s)
     // Si algo cambia a mitad, el cálculo ya no sirve: se abandona y se vuelve a empezar.
     while (left.load() > 0)
     {
-        if (threadShouldExit() || pending.load() > 0 || notesAsked.load() != asked || ! (read() == s) || rate.load() != to)
+        if (threadShouldExit() || pending.load() > 0 || notesAsked.load() != asked || ! (settings() == s) || rate.load() != to)
             cancel = true;
         sleep (left.load() > 0 ? 5 : 0);
     }

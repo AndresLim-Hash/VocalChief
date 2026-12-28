@@ -215,5 +215,31 @@ Recalcular solo la frase cambiada (20 retoques en 4 voces, HQ y PSOLA, con y sin
 
 **Límites:** «Incluir la voz original» no se mueve; una nota no puede salir de lo capturado; el temblor de volumen y timbre que acompaña al vibrato sí se estira con la nota.
 
+## P5. Acordes y melodía (0.11.0, 28-12-2026; programado y medido; faltan escucha, Ableton y la prueba del usuario)
+Común a LIVE y Pista (`src/core/harmony/SongHarmony.h`, `src/plugin/HarmonyBook.h`). Todo se guarda en pulsos, y el paso a segundos se aprende al reproducir, también con cambios de tempo (error máximo medido: 1,04 ms).
+
+- El acorde decide la especie del intervalo diatónico (modo cromático de D-055). Donde no hay acorde, manda la escala. Una nota fijada a mano gana siempre.
+- En Pista, una nota cantada se parte donde cambia el acorde o la nota MIDI; los trozos de menos de 120 ms se suman al vecino. En los huecos del MIDI, la voz calla.
+- Lo que llega por MIDI, Live o sidechain se aplica en Pista al terminar la pasada. Exportar no aprende nada nuevo.
+
+**Acordes de oído**, con el plugin completo y 180 acompañamientos reales de guitarra (GuitarSet). Porcentaje del tiempo con la raíz y mayor/menor correctos:
+
+| Estilo | LIVE | Pista, ajustado al pulso | Tonalidad acertada |
+|---|---|---|---|
+| Rock | 81,3 % | 88,8 % | 35 de 36 |
+| Cantautor | 81,3 % | 88,3 % | 34 de 36 |
+| Bossa | 63,5 % | 69,8 % | 31 de 36 |
+| Jazz | 57,1 % | 63,7 % | 25 de 36 |
+| Funk | 46,8 % | 54,7 % | 22 de 36 |
+| **Total** | **67,2 %** | **74,4 %** | **147 de 180** |
+
+- RNF-11 pide un 75 %: no se cumple en el conjunto; en rock y cantautor, sí.
+- El tempo se dio exacto, como lo da el DAW. Los pesos de la tonalidad se eligieron con los acordes de estas mismas canciones: en otras puede acertar menos.
+- Solo guitarra: sin medir con piano real, banda ni mezcla completa.
+
+CPU de LIVE con cuatro voces y el detector: 3,2 % de un núcleo (límite, 15 %).
+
+**Fuera de este bloque:** el modo de voz «Nota de acorde» y las alternativas (Etapas 7 y 8); avanzar la progresión sin transporte (RF-PRG-05); acordes sacados de la mezcla con voz o de la voz sola (RF-AUTO-02 y 03).
+
 ## Sin probar todavía
 Varias voces a la vez y la voz del propio usuario.

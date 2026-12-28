@@ -70,6 +70,8 @@ public:
     }
 
     const KeyResult& current() const noexcept { return result; }
+    /** Parecido (-1 a 1) de lo acumulado con una tonalidad concreta. */
+    float score (int tonic, bool minor) const noexcept { return corr (hist, minor ? minP : maj, tonic); }
     const std::array<float, 12>& histogram() const noexcept { return hist; }
 
 private:

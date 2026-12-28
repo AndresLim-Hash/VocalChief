@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../plugin/PluginProcessor.h"
+#include "ChordPanel.h"
 #include "NoteEditor.h"
 #include "Guide.h"
 
@@ -19,7 +20,9 @@ public:
     void fileDragExit (const juce::StringArray&) override { dragging = false; repaint(); }
     void filesDropped (const juce::StringArray&, int, int) override;
     void showNotes (bool);
-    enum class Topic { Tour, Live, Notes };
+    void showChords (bool);
+    ChordPanel& chordPanel() noexcept { return chords; }
+    enum class Topic { Tour, Live, Notes, Chords };
     void showHelp (Topic);                  // la visita entera, MASTER LINK o el editor de notas
     Guide& helpGuide() noexcept { return guide; }
     static juce::File manual();             // el PDF, o un archivo vacío si no está
@@ -50,9 +53,10 @@ private:
     VocalChiefProcessor& processor;
     Choice engineMode, key, scale, reg, midiMode, output;
     Fader leadLevel, gate, consonants, glide, natural, hardness, variation;
-    Toggle align, trackLead, keyFromLive, chordsFromLive;
-    juce::TextButton captureButton, placeButton, clearButton, notesButton, helpButton;
+    Toggle align, trackLead, keyFromLive;
+    juce::TextButton captureButton, placeButton, clearButton, notesButton, chordsButton, helpButton;
     NoteEditor noteEditor;
+    ChordPanel chords;
     Guide guide;
     juce::TooltipWindow tooltips { this, 600 };
     juce::uint32 confirmUntil = 0; // capturar de nuevo borra los retoques: pide un segundo clic

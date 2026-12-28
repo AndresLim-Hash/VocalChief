@@ -32,7 +32,7 @@ juce::String u8Text (const char* s) { return juce::String::fromUTF8 (s); }
 using Theme::noteName;
 }
 
-VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEditor (p), processor (p), noteEditor (p.track, [&p] { return p.songSeconds(); }, [&p] { return p.telemetry.playing.load(); })
+VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEditor (p), processor (p), noteEditor (p.track, [&p] { return p.songSeconds(); }, [&p] { return p.telemetry.playing.load(); }), chords (p)
 {
     addChoice (engineMode, "mode");
     addChoice (key, "key");
@@ -57,7 +57,6 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
     toggle (align, "Alinear lead con las armonías", "alignLead");
     toggle (trackLead, "Incluir la voz original", "trackLead");
     toggle (keyFromLive, "Tonalidad de Live", "keyFromLive");
-    toggle (chordsFromLive, "Acordes de Live", "chordsFromLive");
     auto button = [this] (juce::TextButton& b, const char* text, std::function<void()> f) {
         b.setButtonText (juce::String::fromUTF8 (text));
         b.setColour (juce::TextButton::buttonColourId, Theme::well);
@@ -83,6 +82,7 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
         else                                       processor.track.recover();
     });
     button (notesButton, "Editar notas", [this] { showNotes (! noteEditor.isVisible()); });
+    button (chordsButton, "Acordes", [this] { showChords (! chords.isVisible()); });
     for (int v = 0; v < vc::numVoices; ++v)
     {
         auto& s = strips[(size_t) v];
@@ -94,6 +94,7 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
         addSlider (s.pan, id + "Pan", Theme::voice (v));
     }
     button (helpButton, "?", [this] { helpMenu(); });
+    addChildComponent (chords);
     addChildComponent (noteEditor); // tapa el resto cuando se abre
     addChildComponent (guide);      // el último: explica cualquier cosa de la ventana
     addTooltips();
@@ -104,8 +105,19 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
 
 VocalChiefEditor::~VocalChiefEditor() { stopTimer(); }
 
+void VocalChiefEditor::showChords (bool on)
+{
+    if (on) noteEditor.setVisible (false);
+    chords.setVisible (on);
+    resized();
+    if (on) chordsButton.toFront (false);
+    guide.toFront (false);
+    timerCallback();
+}
+
 void VocalChiefEditor::showNotes (bool on)
 {
+    if (on && chords.isVisible()) showChords (false);
     noteEditor.setVisible (on);
     if (on)
     {
@@ -158,13 +170,12 @@ void VocalChiefEditor::timerCallback()
     keyFromLive.box.setButtonText (u8Text (live == Live::NeverHeard ? "Tonalidad de Live: falta MASTER LINK"
                                            : live == Live::ScaleModeOff ? "Tonalidad de Live: escala apagada en Live"
                                            : live == Live::NoSignal ? "Tonalidad de Live: sin señal, sigue la última" : "Tonalidad de Live"));
-    const auto chord = processor.liveChordName();
-    chordsFromLive.box.setButtonText (! chordsFromLive.box.getToggleState() ? juce::String ("Acordes de Live")
-                                      : ! processor.link->alive() ? u8Text ("Acordes: sin señal")
-                                      : "Acordes: " + (chord.isEmpty() ? u8Text ("—") : chord));
+    const auto chord = processor.chordName();
+    chordsButton.setButtonText (chords.isVisible() ? juce::String ("Volver") : processor.chordSource() == vc::ChordSource::Off ? juce::String ("Acordes") : "Acordes: " + (chord.isEmpty() ? u8Text ("—") : chord));
+    if (chords.isVisible()) chords.refresh();
     // Y cada motor, solo los suyos.
     const bool tracking = processor.trackMode();
-    for (auto* c : std::initializer_list<juce::Component*> { &reg.box, &midiMode.box, &gate.box, &consonants.box, &glide.box, &natural.box, &align.box, &chordsFromLive.box })
+    for (auto* c : std::initializer_list<juce::Component*> { &reg.box, &gate.box, &consonants.box, &glide.box, &natural.box, &align.box })
         c->setVisible (! tracking);
     for (auto* c : std::initializer_list<juce::Component*> { &hardness.box, &variation.box, &trackLead.box, &captureButton, &placeButton, &clearButton })
         c->setVisible (tracking);
@@ -215,7 +226,7 @@ void VocalChiefEditor::resized()
     align.box.setBounds (28, 556, 250, 24);
     engineMode.box.setBounds (300, 18, 146, 26);
     keyFromLive.box.setBounds (106, 414, 290, 22);
-    chordsFromLive.box.setBounds (400, 414, 160, 22);
+    chordsButton.setBounds (chords.isVisible() ? 20 : 400, chords.isVisible() ? 72 : 412, chords.isVisible() ? 70 : 160, 25);
     trackLead.box.setBounds (28, 556, 250, 24);
     hardness.box.setBounds (cell (385, 1));
     variation.box.setBounds (cell (385, 2));
@@ -226,6 +237,7 @@ void VocalChiefEditor::resized()
     helpButton.setBounds (852, 18, 28, 26);
     guide.setBounds (getLocalBounds());
     noteEditor.setBounds (0, 60, 900, 540);
+    chords.setBounds (0, 60, 900, 540);
 }
 
 void VocalChiefEditor::paint (juce::Graphics& g)
@@ -314,7 +326,7 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         g.setFont (Theme::font (12.0f));
         g.setColour (Theme::dim);
         if (strips[(size_t) v].mode.box.getSelectedItemIndex() == (int) vc::VoiceMode::Midi)
-            g.drawText (processor.trackMode() ? u8 ("Todavía sin MIDI en Pista") : u8 ("Canta la nota MIDI"), area.getX() + 12, area.getY() + 85, 180, 24, juce::Justification::centredLeft);
+            g.drawText (u8 ("Canta la nota MIDI"), area.getX() + 12, area.getY() + 85, 180, 24, juce::Justification::centredLeft);
         g.drawText ("Nivel", area.getX() + 12, area.getY() + 114, 40, 24, juce::Justification::centredLeft);
         g.drawText ("Pan", area.getX() + 12, area.getY() + 138, 40, 24, juce::Justification::centredLeft);
     }
@@ -324,7 +336,7 @@ void VocalChiefEditor::paint (juce::Graphics& g)
     g.setColour (Theme::dim);
     static const char* left[] = { "Tonalidad", "Tesitura", "MIDI", "Salida" };
     static const char* right[] = { "Nivel lead", "Puerta", "Consonantes", "Glide", "Natural" };
-    static const char* trackLeft[] = { "Tonalidad", "", "", "Salida" };
+    static const char* trackLeft[] = { "Tonalidad", "", "MIDI", "Salida" };
     static const char* trackRight[] = { "Nivel lead", "Afin. dura", "Variación", "", "" };
     const bool tracking = processor.trackMode();
     for (int i = 0; i < 5; ++i)
@@ -355,13 +367,13 @@ void VocalChiefEditor::paint (juce::Graphics& g)
     if (tracking)
     {
         g.drawFittedText (u8 ("1. Pulsa «Capturar» y reproduce la canción: el plugin guarda la voz de esta pista. También puedes arrastrar un archivo de audio.\n"
-                              "2. Elige tonalidad e intervalos.\n"
+                              "2. Elige tonalidad, acordes e intervalos.\n"
                               "3. «Editar notas», arriba: corrige las que no te gusten.\n\n"
                               "Afinación dura: 0 % conserva tu vibrato; 100 % clava cada nota.\n"
                               "Variación: cada voz entra y afina un poco a su aire."), help, juce::Justification::topLeft, 10);
         return;
     }
-    g.drawFittedText (u8 ("Diatónico: la voz sigue la tonalidad elegida.\n"
+    g.drawFittedText (u8 ("Diatónico: la voz sigue la tonalidad y, si los hay, los acordes.\n"
                           "Intervalo fijo: siempre los mismos semitonos.\n"
                           "MIDI: canta la nota que tocas.\n\n"
                           "Natural: afinación y timbre propios en cada voz, con dos o más encendidas.\n"
@@ -441,13 +453,23 @@ void VocalChiefEditor::paintTrack (juce::Graphics& g)
 
 bool VocalChiefEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    return processor.trackMode() && files.size() == 1
-        && juce::File (files[0]).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3");
+    if (files.size() != 1)
+        return false;
+    return juce::File (files[0]).hasFileExtension ("mid;midi") || (processor.trackMode() && juce::File (files[0]).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"));
 }
 
 void VocalChiefEditor::filesDropped (const juce::StringArray& files, int, int)
 {
     dragging = false;
+    if (files.size() == 1 && juce::File (files[0]).hasFileExtension ("mid;midi"))
+    {
+        // Se coloca en el compás del cursor; si no había fuente de acordes, se enciende.
+        const double bar = processor.harmony.view (0.0, 0.0).barBeats;
+        if (processor.harmony.importMidi (juce::File (files[0]), std::floor (std::max (0.0, processor.telemetry.ppq.load()) / bar + 1.0e-6) * bar) && processor.chordSource() == vc::ChordSource::Off)
+            if (auto* p = processor.state.getParameter ("chords")) p->setValueNotifyingHost (p->convertTo0to1 ((float) (int) vc::ChordSource::Best));
+        showChords (true);
+        return;
+    }
     if (files.size() == 1)
         processor.track.loadFile (juce::File (files[0]), processor.songSeconds());
 }

@@ -152,7 +152,9 @@ private:
         pIn = pInEnd;
     }
 
-    std::array<signalsmith::stretch::SignalsmithStretch<float>, 4> st;
+    using Stretch = signalsmith::stretch::SignalsmithStretch<float>;
+    // Por encima de 2x usa fases al azar: semilla fija, para que un proyecto suene siempre igual (RF-PRE-02).
+    std::array<Stretch, 4> st { Stretch (1L), Stretch (2L), Stretch (3L), Stretch (4L) };
     std::array<bool, 4> active {};
     std::vector<float> delay, aligned;
     std::array<float, 4> pOut {}, gain {};

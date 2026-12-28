@@ -4,6 +4,8 @@
 #pragma once
 
 #include "../core/engine/LiveEngine.h"
+#include "../core/harmony/ChordRecognizer.h"
+#include "HarmonyBook.h"
 #include "TrackMode.h"
 #include "../link/MasterLink.h"
 
@@ -28,7 +30,11 @@ struct Telemetry
     std::atomic<int> voicesOnMain { 0 };                 // máscara: voces que en STEMS salen por la principal
     std::atomic<bool> stemsActive { false }, stemsFallback { false };
     std::atomic<bool> hasTransport { false }, playing { false }, nonRealtime { false };
-    std::atomic<double> ppq { 0.0 }, bpm { 0.0 };
+    std::atomic<double> ppq { 0.0 }, bpm { 0.0 }, barBeats { 0.0 }; // barBeats: pulsos por compás; 0 si el host no lo dice
+    std::atomic<int> chordFrom { 0 };                    // la fuente que manda ahora (ChordSource); 0 = la escala
+    std::atomic<juce::uint64> chordNow { 0 };            // empaquetado, ver packChord
+    std::atomic<float> heardConfidence { 0.0f };
+    std::atomic<bool> hearing { false };                 // se está escuchando la entrada lateral
     std::atomic<long long> sample { 0 };                 // posición de la canción, en muestras
     std::atomic<int> maxBlockSeen { 0 }, latencyApplied { 0 };
     std::atomic<bool> latencyPending { false };
@@ -74,6 +80,7 @@ public:
     juce::AudioProcessorValueTreeState state;
     vc::Telemetry telemetry;
     const std::shared_ptr<masterlink::Receiver> link = masterlink::Receiver::shared();  // antes que `track`: su hilo lo usa
+    vc::HarmonyBook harmony;                              // ídem
     vc::TrackMode track;                                  // después de `state`: su hilo lee los parámetros
 
     bool trackMode() const { return modeParam->load() > 0.5f; }
@@ -90,16 +97,32 @@ public:
         (pentatónicas, blues...) pasan a la mayor o a la menor natural, según su tercera. `mask`: relativa a la tónica. */
     static vc::harmony::Scale scaleFromLive (int root, int mask) noexcept;
 
-    //== Acordes de Live (solo en el modo LIVE): las voces diatónicas eligen con ellos la especie de su intervalo.
-    static vc::harmony::Chord chordFromLive (int root, int bass, int mask) noexcept;
-    juce::String liveChordName() const;                  // hilo de mensajes; vacío si no hay
+    //== Acordes (Etapa 6): las voces diatónicas eligen con ellos la especie de su intervalo.
+    vc::ChordSource chordSource() const noexcept { return (vc::ChordSource) juce::jlimit (0, 5, juce::roundToInt (chordsParam->load())); }
+    juce::String chordName() const;                      // el que manda ahora; vacío si no hay
+    static juce::uint64 packChord (const vc::harmony::Chord&) noexcept;
+    static vc::harmony::Chord unpackChord (juce::uint64) noexcept;
+    /** Recoge lo recibido y pone al día la armonía de la canción. Hilo de mensajes (lo llama el temporizador). */
+    void updateHarmony();
+    /** Pone la tonalidad que mejor encaja con los acordes y la voz capturada. Es una estimación; false si no hay datos. */
+    bool findKey();
     static constexpr double chordAhead = 0.04;           // s: la voz suele llegar al acorde nuevo un poco antes
 
     static constexpr int firstDegree = -9;               // índice 0 del parámetro de grados
 
 private:
     masterlink::Key liveKey() const noexcept;
-    vc::harmony::Chord liveChord;                        // hilo de audio
+    void updateChord (double beat, double seconds);
+    void listen (const juce::AudioBuffer<float>&, int n);
+    void report (int n);
+    // Hilo de audio
+    vc::harmony::Chord chord, liveChord, writtenChord, heardChord;
+    vc::harmony::ChordListener midiChords;
+    vc::harmony::ChordRecognizer recognizer;
+    bool liveThere = false;
+    long long lastHeard = -1;                            // `clock` del último acorde reconocido en esta pasada; -1: ninguno
+    long long clock = 0;                                 // muestras procesadas: los 30 ms de margen valen también parado
+    struct { bool open = false; double fromBeat = 0.0, toBeat = 0.0, fromSeconds = 0.0, toSeconds = 0.0; vc::harmony::Chord live, heard; bool hasLive = false, hasHeard = false; } told; // lo que falta por contar a `harmony`
     mutable std::atomic<int> heldKey { 0 };              // última escala de Live: 1 | modo << 1 | tónica << 4 | máscara << 8; 0 = ninguna
     void timerCallback() override;
     vc::TrackMode::Settings trackSettings() const;
@@ -110,7 +133,7 @@ private:
     void readTransport();
     void process (juce::AudioBuffer<float>&, juce::MidiBuffer&, bool bypassed);
     void readParameters (bool bypassed);
-    void handleMidi (const juce::MidiMessage&);
+    void handleMidi (const juce::MidiMessage&, double beat);
     void assignVoiceNotes();
     void copyLead (const juce::AudioBuffer<float>& mainIn, int pos, int n);
     void writeLead (juce::AudioBuffer<float>& mainOut, int pos, int n);
@@ -142,7 +165,7 @@ private:
     std::atomic<float>*modeParam = nullptr, *trackLeadParam = nullptr, *hardnessParam = nullptr, *variationParam = nullptr;
     std::atomic<float>*outputModeParam = nullptr, *midiModeParam = nullptr, *registerParam = nullptr, *alignParam = nullptr,
         *leadLevelParam = nullptr, *gateParam = nullptr, *consonantsParam = nullptr, *naturalParam = nullptr, *glideParam = nullptr, *keyParam = nullptr,
-        *scaleParam = nullptr, *keyFromLiveParam = nullptr, *chordsFromLiveParam = nullptr;
+        *scaleParam = nullptr, *keyFromLiveParam = nullptr, *chordsParam = nullptr, *latchParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefProcessor)
 };

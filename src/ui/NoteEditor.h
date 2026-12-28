@@ -44,6 +44,7 @@ private:
     void moveSelection (int semitones);
     void moveTime (Edge, double seconds);
     std::vector<double> mapShown() const;
+    void updateMap();
     vc::track::NoteTime timeShown (const vc::TrackMode::EditNote&) const; // en «Voz», solo si todas las armonías coinciden
     Edge edgeAt (int index, float x) const;
     void cutAt (int index, double seconds);
