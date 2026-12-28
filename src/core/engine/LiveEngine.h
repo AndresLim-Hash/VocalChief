@@ -78,7 +78,9 @@ public:
         detune.fill (0.0f);
         slow.fill (0.0f);
         fast.fill (0.0f);
-        naturalNow = 0.0f;
+        naturalNow = held = swell = 0.0f;
+        heldNote = -1;
+        for (auto& c : character) c.phase = 0.0f;
         seed = 20271227u;
         leadState = LeadState::Silence;
         for (auto& v : voices)
@@ -153,6 +155,14 @@ public:
     void setNatural (float amount) noexcept { natural = amount; }
     static int naturalLookahead (double sampleRate) noexcept { return (int) std::ceil (0.001 * sampleRate); }
     void setVoice (int v, const VoiceSetup& s) noexcept { voices[(size_t) v].setup = s; }
+    /** Carácter de una voz (RF-VOC-04): formantes en semitonos (negativo, más grande y oscura) y vibrato propio (0-1). */
+    void setCharacter (int v, float formants, float vibrato) noexcept
+    {
+        if (formants != character[(size_t) v].formants)
+            character[(size_t) v].scale = std::pow (2.0f, formants / 12.0f);
+        character[(size_t) v].formants = formants;
+        character[(size_t) v].vibrato = vibrato;
+    }
 
     /** Nota MIDI de cada voz (-1 = ninguna). Vale desde la muestra siguiente. */
     void setMidiNote (int v, int note) noexcept
@@ -205,7 +215,13 @@ public:
         return vo.on && leadNote() >= 0 ? lead + (int) std::lround (vo.target) : -1;
     }
 
+    static constexpr float vibratoHz[numVoices] = { 5.6f, 5.2f, 5.0f, 4.7f }, vibratoDepth = 0.5f; // semitonos con el vibrato al máximo
+
 private:
+    struct Character { float formants = 0.0f, scale = 1.0f, vibrato = 0.0f, phase = 0.0f; };
+    std::array<Character, (size_t) numVoices> character {};
+    float held = 0.0f, swell = 0.0f;
+    int heldNote = -1;
     struct VoiceState
     {
         VoiceSetup setup;
@@ -298,13 +314,24 @@ private:
             used += v.setup.mode != VoiceMode::Off;
         const float goal = used > 1 ? natural : 0.0f;
         naturalNow = std::abs (goal - naturalNow) < 0.001f ? goal : naturalNow + 0.03f * (goal - naturalNow);
+        // El vibrato propio entra cuando la nota lleva un cuarto de segundo quieta, como al cantar.
+        const float frame = (float) (shifter.pitch().hopSize() / sr);
+        const bool still = leadState == LeadState::Note && lead == heldNote;
+        heldNote = lead;
+        held = still ? held + frame : 0.0f;
+        const float entry = std::clamp ((held - 0.25f) / 0.3f, 0.0f, 1.0f);
+        swell += std::clamp (entry - swell, -frame / 0.05f, frame / 0.05f);
         for (int v = 0; v < numVoices; ++v)
         {
             const auto i = (size_t) v;
             slow[i] = slowKeep * slow[i] + std::sqrt (1.0f - slowKeep * slowKeep) * noise();
             fast[i] = fastKeep * fast[i] + std::sqrt (1.0f - fastKeep * fastKeep) * noise();
             detune[i] = naturalNow * std::clamp (0.12f * slow[i] + 0.04f * fast[i], -0.25f, 0.25f);
-            shifter.setTimbre (v, 1.0f + naturalNow * (timbres[v] - 1.0f));
+            auto& c = character[i];
+            c.phase += vibratoHz[v] * frame;
+            c.phase -= std::floor (c.phase);
+            if (c.vibrato > 0.0f) detune[i] += vibratoDepth * c.vibrato * swell * std::sin (6.2831853f * c.phase);
+            shifter.setTimbre (v, (1.0f + naturalNow * (timbres[v] - 1.0f)) * c.scale);
         }
     }
 

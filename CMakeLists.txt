@@ -60,6 +60,9 @@ set(VC_PLUGIN_SOURCES
     src/ui/NoteEditor.cpp
     src/ui/ChordPanel.cpp
     src/ui/OptionsPanel.cpp
+    src/ui/VoiceMap.cpp
+    src/ui/CharacterPanel.cpp
+    src/plugin/Presets.cpp
     src/ui/PluginEditor.cpp)
 
 set(VC_JUCE_DEFS

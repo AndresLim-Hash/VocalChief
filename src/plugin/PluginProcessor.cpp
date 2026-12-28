@@ -46,6 +46,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "chordLatch", 1 }, "Mantener el acorde MIDI", true));
     choice ("arrange", "Reparto", { "Por intervalos", "Natural", "Pop", "R&B", "Soul", "Close", "Open", "Counterpoint", u8 ("Electrónico") }, 0);
     choice ("arrangeHeight", "Reparto: altura", { u8 ("Según el estilo"), "Por encima", "Por debajo" }, 0);
+    real ("harmonyLevel", u8 ("Nivel armonías"), -60.0f, 6.0f, 0.1f, 0.0f, "dB");
     choice ("midiMode", "MIDI directo", { "Canales 1-4", "Un canal por altura" }, 1);
 
     // Por defecto: 5ª y 3ª por encima, 4ª y 8ª por debajo, abiertas en el estéreo.
@@ -59,6 +60,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         choice (id + "Degrees", name + "intervalo", degreeNames(), degrees[v] - VocalChiefProcessor::firstDegree);
         real (id + "Level", name + "nivel", -60.0f, 6.0f, 0.1f, -6.0f, "dB");
         real (id + "Pan", name + "pan", -100.0f, 100.0f, 1.0f, pans[v], "");
+        real (id + "Timbre", name + "timbre", -5.0f, 5.0f, 0.1f, 0.0f, "st");
+        real (id + "Vibrato", name + "vibrato", 0.0f, 100.0f, 1.0f, 0.0f, "%");
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { id + "Mute", 1 }, name + "mute", false));
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { id + "Solo", 1 }, name + "solo", false));
     }
     return layout;
 }
@@ -99,11 +104,13 @@ VocalChiefProcessor::VocalChiefProcessor()
     latchParam = get ("chordLatch");
     arrangeParam = get ("arrange");
     heightParam = get ("arrangeHeight");
+    harmonyLevelParam = get ("harmonyLevel");
     for (auto& a : liveAlternatives) a = (int8_t) -1;
     for (int v = 0; v < vc::numVoices; ++v)
     {
         const juce::String id = "h" + juce::String (v + 1);
-        voiceParams[(size_t) v] = { get (id + "Mode"), get (id + "Semitones"), get (id + "Degrees"), get (id + "Level"), get (id + "Pan") };
+        voiceParams[(size_t) v] = { get (id + "Mode"), get (id + "Semitones"), get (id + "Degrees"), get (id + "Level"), get (id + "Pan"),
+                                     get (id + "Timbre"), get (id + "Vibrato"), get (id + "Mute"), get (id + "Solo") };
     }
     startTimerHz (10);
 }
@@ -163,6 +170,8 @@ vc::TrackMode::Settings VocalChiefProcessor::trackSettings() const
     s.harmony = harmony.song();
     s.style = arrangeStyle();
     s.height = arrangeHeight();
+    for (size_t v = 0; v < s.voices.size(); ++v)
+        s.character[v] = { voiceParams[v].timbre->load(), voiceParams[v].vibrato->load() * 0.01f };
     for (size_t v = 0; v < s.voices.size(); ++v)
         s.voices[v] = { (vc::VoiceMode) juce::roundToInt (voiceParams[v].mode->load()), juce::roundToInt (voiceParams[v].semitones->load()),
                         juce::roundToInt (voiceParams[v].degrees->load()) + firstDegree };
@@ -578,6 +587,8 @@ void VocalChiefProcessor::readParameters (bool bypassed)
     telemetry.stemsActive = stems;
     telemetry.stemsFallback = wantStems && ! stems;      // STEMS pedido pero el host no conectó H1-H4: MIX y aviso
     int onMain = 0;
+    const bool anySolo = std::any_of (voiceParams.begin(), voiceParams.end(), [] (const auto& p) { return p.solo->load() > 0.5f; });
+    const float harmonies = bypassed ? 0.0f : gainOf (harmonyLevelParam->load());
     auto aim = [this] (Smooth& s, float target) {
         if (snapGains) s.setCurrentAndTargetValue (target);
         else           s.setTargetValue (target);
@@ -587,7 +598,9 @@ void VocalChiefProcessor::readParameters (bool bypassed)
         const auto& p = voiceParams[(size_t) v];
         engine.setVoice (v, { (vc::VoiceMode) juce::roundToInt (p.mode->load()), juce::roundToInt (p.semitones->load()),
                               juce::roundToInt (p.degrees->load()) + firstDegree });
-        const float level = bypassed ? 0.0f : gainOf (p.level->load());
+        engine.setCharacter (v, p.timbre->load(), p.vibrato->load() * 0.01f);
+        const bool heard = p.mute->load() < 0.5f && (! anySolo || p.solo->load() > 0.5f);
+        const float level = heard ? harmonies * gainOf (p.level->load()) : 0.0f;
         // Una voz sale por su Hn solo si el host la ha conectado; si no, por la principal: nunca se pierde (KI-017).
         const bool toAux = stems && v + 1 < getBusCount (false) && getChannelCountOfBus (false, v + 1) > 0;
         const float angle = (p.pan->load() * 0.005f + 0.5f) * juce::MathConstants<float>::halfPi;   // potencia constante
@@ -784,6 +797,7 @@ void VocalChiefProcessor::getStateInformation (juce::MemoryBlock& dest)
     juce::ignoreUnused (liveKey()); // pone al día heldKey
     tree.setProperty ("liveKey", heldKey.load(), nullptr);
     tree.setProperty ("liveTuning", heldTuning.load(), nullptr);
+    tree.setProperty ("windowScale", windowScale.load(), nullptr);
     tree.setProperty ("liveScaleName", liveScaleName(), nullptr);
     juce::StringArray chosen;
     for (int k = 0; k < vc::harmony::chordKinds; ++k)
@@ -812,6 +826,7 @@ void VocalChiefProcessor::setStateInformation (const void* data, int size)
             heldKey = sane ? live : 0;
             const auto a4 = (float) xml->getDoubleAttribute ("liveTuning", 440.0);
             heldTuning = saneTuning (a4) ? a4 : 440.0f;
+            if (const auto z = (float) xml->getDoubleAttribute ("windowScale", 1.0); z >= 0.5f && z <= 3.0f) windowScale = z;
             {
                 const juce::ScopedLock sl (nameLock);
                 heldScaleName = xml->getStringAttribute ("liveScaleName").substring (0, 60);
@@ -839,6 +854,6 @@ void VocalChiefProcessor::setStateInformation (const void* data, int size)
         }
 }
 
-juce::AudioProcessorEditor* VocalChiefProcessor::createEditor() { return new VocalChiefEditor (*this); }
+juce::AudioProcessorEditor* VocalChiefProcessor::createEditor() { return new VocalChiefWindow (*this); }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new VocalChiefProcessor(); }

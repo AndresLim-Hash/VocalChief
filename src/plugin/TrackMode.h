@@ -59,6 +59,8 @@ public:
         harmony::Scale scale = harmony::Scale::major (0);
         float hardness = 0.0f, variation = 0.0f; // 0-1
         std::array<VoiceSetup, (size_t) numVoices> voices {};
+        struct Character { float formants = 0.0f, vibrato = 0.0f; bool operator== (const Character&) const = default; };
+        std::array<Character, (size_t) numVoices> character {}; // formantes en semitonos y vibrato propio, 0-1
         std::shared_ptr<const harmony::SongHarmony> harmony; // acordes y melodías, en segundos de la canción; nullptr: solo la escala
         double start = 0.0;                                  // dónde empieza la voz en la canción (lo pone TrackMode)
         int style = -1;                                      // reparto de las voces en Diatónico; -1: cada una, su intervalo

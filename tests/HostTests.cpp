@@ -2250,7 +2250,7 @@ void testHelp()
             p->track.waitUntilReady (20000);
         }
         std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
-        auto& window = dynamic_cast<VocalChiefEditor&> (*ed);
+        auto& window = dynamic_cast<VocalChiefWindow&> (*ed).content();
         auto& guide = window.helpGuide();
         const juce::String mode = tracking ? "Pista" : "LIVE";
         juce::StringArray mute;
@@ -2265,8 +2265,14 @@ void testHelp()
             }
         };
         using Topic = VocalChiefEditor::Topic;
-        auto topics = std::vector<Topic> { Topic::Tour, Topic::Live };
+        auto topics = std::vector<Topic> { Topic::Tour, Topic::Live, Topic::Options, Topic::Character };
+        set (*p, "arrange", 2.0f);
         look (window);
+        window.showOptions (true);
+        look (window);
+        window.showCharacter (true);
+        look (window);
+        window.showCharacter (false);
         if (tracking)
         {
             window.showNotes (true);
@@ -2295,10 +2301,308 @@ void testHelp()
     // Con la visita abierta, el control iluminado se puede usar.
     auto p = make (0b1111);
     std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
-    auto& window = dynamic_cast<VocalChiefEditor&> (*ed);
+    auto& window = dynamic_cast<VocalChiefWindow&> (*ed).content();
     window.showHelp (VocalChiefEditor::Topic::Live);
     const auto spot = window.helpGuide().targetArea().getCentre();
     check (! window.helpGuide().hitTest (spot.x, spot.y) && window.helpGuide().hitTest (30, 590), "Ayuda: el control iluminado responde y el resto espera");
+}
+
+/** Alternativas en Pista (Etapa 8): elegir, comparar, repetir, pedir otras, guardar y volver a abrir. */
+void testOptionsTrack()
+{
+    const auto song = tuneSong();
+    FakeHead head;
+    head.song = true;
+    auto p = makeTrack (head);
+    allModes (*p, vc::VoiceMode::Diatonic);
+    set (*p, "chords", (float) (int) vc::ChordSource::Written);
+    p->harmony.setText ("C | Am | F | G7");
+    set (*p, "arrange", 2.0f);
+    p->track.arm();
+    playWith (*p, head, song, {});
+    using Track = vc::TrackMode;
+    const auto ready = [] (VocalChiefProcessor& q) { q.updateHarmony(); q.track.waitUntilReady (30000); q.updateHarmony(); q.track.waitUntilReady (30000); return q.track.settings().arranged; };
+    const auto path = [] (const Track::Arranged& a, int g) { std::vector<vc::harmony::Voicing> v; for (int i = a.groups[(size_t) g].begin; i < a.groups[(size_t) g].end; ++i) v.push_back (a.events[(size_t) i].v); return v; };
+    const auto all = [] (const Track::Arranged& a) { std::vector<vc::harmony::Voicing> v; for (const auto& e : a.events) v.push_back (e.v); return v; };
+    auto a = ready (*p);
+    check (a != nullptr && a->groups.size() >= 4, "Alternativas: la voz queda dividida en " + juce::String (a != nullptr ? (int) a->groups.size() : 0) + " acordes");
+    if (a == nullptr || a->groups.size() < 4) return;
+    const auto original = all (*a);
+    const int groups = (int) a->groups.size();
+
+    int near = 0, unstable = 0, few = 0, wrongLetter = 0;
+    double slowest = 0.0;
+    std::vector<Track::Options> options;
+    for (int g = 0; g < groups; ++g)
+    {
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        options.push_back (Track::options (*a, g));
+        slowest = std::max (slowest, juce::Time::getMillisecondCounterHiRes() - t0);
+        const auto& o = options.back();
+        for (int x = 0; x < 4; ++x)
+            for (int y = 0; y < x; ++y) near += vc::harmony::distance (o[(size_t) x][0], o[(size_t) y][0]) < 3;
+        unstable += o != Track::options (*a, g);
+        wrongLetter += o[0] != path (*a, g);
+        std::vector<vc::harmony::Voicing> seen;
+        for (const auto& v : o) seen.push_back (v[0]);
+        const auto more = Track::options (*a, g, seen);
+        for (const auto& v : more)
+            if (! v.empty()) { ++few; for (const auto& s : seen) near += vc::harmony::distance (v[0], s) < 3; }
+    }
+    check (near == 0 && unstable == 0 && wrongLetter == 0, "Alternativas: las 4 de cada acorde son distintas, repetibles, y la A es la que suena; " + juce::String (few) + " propuestas más al pedir otras"_u);
+    check (slowest < 100.0, "Alternativas: un acorde se calcula en " + juce::String (slowest, 1) + " ms como mucho");
+
+    // Se eligen tres y suenan tal cual.
+    const int which[] = { 1, 2, groups - 1 }, letter[] = { 1, 3, 2 };
+    for (int k = 0; k < 3; ++k)
+    {
+        auto list = *p->track.notes();
+        Track::choose (list, *a, which[k], letter[k], options[(size_t) which[k]][(size_t) letter[k]]);
+        p->track.edit (list);
+        a = ready (*p);
+    }
+    const auto kept = [&] (const Track::Arranged& now) {
+        bool good = true;
+        for (int k = 0; k < 3; ++k) good = good && now.groups[(size_t) which[k]].alt == letter[k] && path (now, which[k]) == options[(size_t) which[k]][(size_t) letter[k]];
+        return good && now.waiting == 0;
+    };
+    check (kept (*a), "Alternativas: las tres elegidas suenan con sus notas exactas");
+    set (*p, "arrange", 4.0f);
+    a = ready (*p);
+    check (kept (*a), "Alternativas: siguen al cambiar de estilo");
+    p->harmony.setText ("C | Em | F | G7");
+    a = ready (*p);
+    const int waiting = a->waiting;
+    p->harmony.setText ("C | Am | F | G7");
+    a = ready (*p);
+    check (waiting > 0 && kept (*a), "Alternativas: si cambia el acorde esperan, y vuelven con él"_u);
+    set (*p, "arrange", 2.0f);
+    a = ready (*p);
+
+    // Favorita, guardar y volver a abrir.
+    p->track.setFavourite (1, std::make_shared<Track::Favourite> (Track::Favourite { 1, 0, Track::picksOf (*p->track.notes()) }));
+    const auto before = playWith (*p, head, song, {});
+    juce::MemoryBlock saved;
+    p->getStateInformation (saved);
+    {
+        FakeHead other;
+        other.song = true;
+        auto q = makeTrack (other);
+        q->setStateInformation (saved.getData(), (int) saved.getSize());
+        const auto b = ready (*q);
+        const auto f = q->track.favourite (1);
+        check (b != nullptr && kept (*b) && all (*b) == all (*a) && *q->track.notes() == *p->track.notes(), "Alternativas: al reabrir el proyecto, las mismas notas");
+        check (f != nullptr && f->style == 1 && f->picks == Track::picksOf (*p->track.notes()) && q->track.favourite (0) == nullptr, "Alternativas: la favorita se guarda con el proyecto");
+        const auto after = playWith (*q, other, song, {});
+        juce::MemoryBlock again;
+        q->getStateInformation (again);
+        float worst = 0.0f;
+        for (int c = 0; c < std::min (before.getNumChannels(), after.getNumChannels()); ++c)
+            worst = std::max (worst, std::abs (before.getRMSLevel (c, 0, before.getNumSamples()) - after.getRMSLevel (c, 0, after.getNumSamples())));
+        check (worst < 0.002f, "Alternativas: y suena al mismo nivel (diferencia " + juce::String (worst, 5) + ")");
+        q->setPlayHead (nullptr);
+    }
+
+    // Cortar una nota elegida no la cambia; deshacer todo vuelve al principio.
+    {
+        auto list = *p->track.notes();
+        const auto& e = a->events[(size_t) a->groups[1].begin];
+        const int at = (int) (std::find_if (list.begin(), list.end(), [&] (const auto& n) { return n.sung.first == e.first; }) - list.begin());
+        const auto notes = all (*a);
+        if (Track::cut (list, *p->track.score(), at, (e.first + e.last) / 2))
+        {
+            p->track.edit (list);
+            const auto b = ready (*p);
+            check (b->events[(size_t) a->groups[1].begin].v == e.v, "Alternativas: al cortar una nota elegida, sigue la elección"_u);
+            p->track.undo();
+            a = ready (*p);
+        }
+        auto freed = *p->track.notes();
+        Track::setPicks (freed, {});
+        p->track.edit (freed);
+        a = ready (*p);
+        check (all (*a) == original, "Alternativas: al soltarlas todas vuelve el arreglo del estilo");
+    }
+
+    // La ventana: elegir, comparar, otras y repetir.
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+    auto& window = dynamic_cast<VocalChiefWindow&> (*ed).content();
+    window.showOptions (true);
+    auto& panel = window.optionsPanel();
+    panel.select (1);
+    const int first = panel.lit();
+    panel.choose (2);
+    const int atOnce = panel.lit();
+    a = ready (*p);
+    panel.refresh();
+    const bool stays = panel.lit() == 2 && a->groups[1].alt == 2;
+    panel.choose (0);
+    a = ready (*p);
+    panel.refresh();
+    const auto heardA = path (*a, 1);
+    check (first == 0 && atOnce == 2 && stays && panel.lit() == 0 && heardA == options[1][0], "Alternativas: en la ventana se cambia de una a otra y se vuelve a la primera, igual");
+    panel.another();
+    panel.choose (1);
+    a = ready (*p);
+    panel.refresh();
+    check (panel.lit() == 1 && path (*a, 1) != heardA, "Alternativas: una propuesta nueva se puede elegir");
+    auto list = *p->track.notes();
+    int equal = 0;
+    for (const auto& g : a->groups) equal += g.chord == a->groups[1].chord;
+    const auto [done, held] = Track::repeatChoice (list, *a, 1, 1, path (*a, 1));
+    p->track.edit (list);
+    a = ready (*p);
+    int same = 0;
+    for (const auto& g : a->groups) same += g.chord == a->groups[1].chord && g.alt == 1;
+    check (same == equal && done == equal - 1 && held == 0, "Alternativas: repetir llega a los " + juce::String (done) + " acordes iguales que quedaban"_u);
+    ed.reset();
+    p->setPlayHead (nullptr);
+}
+
+/** Alternativas en LIVE: por tipo de acorde, al momento, y guardadas. */
+void testOptionsLive()
+{
+    auto p = make (0b1111);
+    allModes (*p, vc::VoiceMode::Diatonic);
+    set (*p, "arrange", 2.0f);
+    const auto notesNow = [] (VocalChiefProcessor& q) { std::array<int, 4> n; for (int v = 0; v < 4; ++v) n[(size_t) v] = q.telemetry.voiceNote[v].load(); return n; };
+    const auto tone = steady (0.4, hz (64));
+    run (*p, tone, { block });
+    const int kind = p->telemetry.arrangedKind.load();
+    std::set<std::array<int, 4>> different;
+    juce::String bad;
+    std::array<std::array<int, 4>, 4> letters;
+    for (int a = 0; a < 4; ++a)
+    {
+        p->setLiveAlternative (kind, a);
+        run (*p, tone, { block });
+        letters[(size_t) a] = notesNow (*p);
+        different.insert (letters[(size_t) a]);
+        bad << wrongWith ({ letters[(size_t) a].begin(), letters[(size_t) a].end() }, 64, 0);
+    }
+    check (kind >= 0 && different.size() == 4 && bad.isEmpty(), "Alternativas en LIVE: cuatro distintas sin parar de cantar " + bad);
+    p->setLiveAlternative (kind, 1);
+    run (*p, tone, { block });
+    const bool repeats = notesNow (*p) == letters[1];
+    juce::MemoryBlock saved;
+    p->getStateInformation (saved);
+    auto q = make (0b1111);
+    q->setStateInformation (saved.getData(), (int) saved.getSize());
+    int others = 0;
+    for (int k = 0; k < vc::harmony::chordKinds; ++k) others += k != kind && q->liveAlternative (k) != -1;
+    check (repeats && q->liveAlternative (kind) == 1 && others == 0, "Alternativas en LIVE: volver a una da las mismas notas, y se guardan"_u);
+    bool names = true;
+    for (int k = 0; k < vc::harmony::chordKinds; ++k)
+        if (k % 9 != 0) names = names && vc::harmony::chordKind (vc::harmony::chordOfKind (k)) == k;
+    check (names, "Alternativas en LIVE: cada tipo de acorde tiene su nombre");
+}
+
+/** Carácter, mute, solo y nivel de las armonías (Etapas 9 y 11). */
+void testCharacter()
+{
+    const auto solo = [] (float timbre, float vibrato, int alone = 0) {
+        auto p = make (0b1111);
+        allModes (*p, vc::VoiceMode::Off);
+        set (*p, "h1Mode", 1.0f);
+        set (*p, "h1Semitones", 4.0f);
+        set (*p, "h1Pan", 0.0f);
+        set (*p, "natural", 0.0f);
+        set (*p, "leadLevel", -60.0f);
+        set (*p, "h1Timbre", timbre);
+        set (*p, "h1Vibrato", vibrato);
+        juce::ignoreUnused (alone);
+        return run (*p, steady (2.0, hz (55)), { block });
+    };
+    // Centro de gravedad del espectro: sube con una voz más pequeña. La nota no cambia.
+    const auto centre = [] (const juce::AudioBuffer<float>& b) {
+        const auto* x = b.getReadPointer (0) + 48000;
+        double sum = 0.0, weighted = 0.0;
+        for (int k = 1; k * 246.94 < 9000.0; ++k)
+        {
+            const double w = juce::MathConstants<double>::twoPi * k * hz (59) / sr;
+            double re = 0.0, im = 0.0;
+            for (int i = 0; i < 24000; ++i) { re += x[i] * std::cos (w * i); im += x[i] * std::sin (w * i); }
+            const double a = std::sqrt (re * re + im * im);
+            sum += a;
+            weighted += a * k;
+        }
+        return weighted / sum;
+    };
+    const auto small = solo (4.0f, 0.0f), plain = solo (0.0f, 0.0f), big = solo (-4.0f, 0.0f), shaky = solo (0.0f, 100.0f);
+    const double c1 = centre (big), c2 = centre (plain), c3 = centre (small);
+    const double n1 = heard (big.getReadPointer (0), 48000, 24000), n2 = heard (plain.getReadPointer (0), 48000, 24000), n3 = heard (small.getReadPointer (0), 48000, 24000);
+    check (c1 < c2 * 0.97 && c3 > c2 * 1.03, "Carácter: el timbre va de oscuro a claro ("_u + juce::String (c1, 2) + ", " + juce::String (c2, 2) + ", " + juce::String (c3, 2) + ")");
+    check (std::abs (n1 - 59.0) < 0.1 && std::abs (n2 - 59.0) < 0.1 && std::abs (n3 - 59.0) < 0.1, "Carácter: y la nota no cambia"_u);
+    double lo = 200.0, hi = 0.0, early = 0.0;
+    for (int i = 48000; i < 90000; i += 1500)
+        if (const double n = heard (shaky.getReadPointer (0), i, 3000); n > 0.0) { lo = std::min (lo, n); hi = std::max (hi, n); }
+    early = heard (shaky.getReadPointer (0), 4800, 6000);
+    check (hi - lo > 0.4 && hi - lo < 1.3 && std::abs (early - 59.0) < 0.15, "Carácter: el vibrato propio mueve "_u + juce::String (hi - lo, 2) + " semitonos, y no al empezar la nota");
+
+    // Mute, solo y nivel general; un solo por voz suma lo mismo que todas juntas (instancia por voz).
+    auto make4 = [] { auto p = make (0b1111); set (*p, "leadLevel", -60.0f); return p; };
+    const auto tone = steady (1.0, hz (60));
+    auto p = make4();
+    const auto full = run (*p, tone, { block });
+    juce::AudioBuffer<float> sum (full.getNumChannels(), full.getNumSamples());
+    sum.clear();
+    for (int v = 1; v <= 4; ++v)
+    {
+        auto q = make4();
+        set (*q, "h" + juce::String (v) + "Solo", 1.0f);
+        const auto one = run (*q, tone, { block });
+        for (int c = 0; c < 2; ++c) sum.addFrom (c, 0, one, c, 0, one.getNumSamples());
+    }
+    float worst = 0.0f;
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < full.getNumSamples(); ++i) worst = std::max (worst, std::abs (full.getSample (c, i) - sum.getSample (c, i)));
+    check (worst < 1.0e-5f, "Mezcla: cuatro instancias, cada una con su voz en solo, suman lo mismo que una ("_u + juce::String (worst, 7) + ")");
+    auto q = make4();
+    for (int v = 1; v <= 4; ++v) set (*q, "h" + juce::String (v) + "Mute", 1.0f);
+    const auto silent = run (*q, tone, { block });
+    auto low = make4();
+    set (*low, "harmonyLevel", -20.0f);
+    const auto soft = run (*low, tone, { block });
+    check (silent.getMagnitude (0, 0, silent.getNumSamples()) == 0.0f && std::abs (soft.getRMSLevel (0, 24000, 24000) / full.getRMSLevel (0, 24000, 24000) - 0.1f) < 0.002f, "Mezcla: mute calla y el nivel de las armonías baja las cuatro"_u);
+}
+
+void testPresets()
+{
+    auto p = make (0b1111);
+    p->presets.folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("vc_presets", "");
+    set (*p, "key", 7.0f);
+    set (*p, "h1Mute", 1.0f);
+    const auto text = [&] { juce::String t; for (auto* q : p->getParameters()) t << q->getValue() << " "; return t; };
+    std::set<juce::String> different;
+    for (int i = 0; i < vc::Presets::factory().size(); ++i) { p->presets.loadFactory (i); different.insert (text()); }
+    check ((int) different.size() == vc::Presets::factory().size() && p->state.getRawParameterValue ("key")->load() == 7.0f && p->state.getRawParameterValue ("h1Mute")->load() == 1.0f,
+           "Presets: " + juce::String ((int) different.size()) + " de fábrica, distintos, sin tocar la tonalidad"_u);
+    set (*p, "h2Timbre", 1.7f);
+    set (*p, "h3Level", -13.5f);
+    set (*p, "arrange", 3.0f);
+    const auto mine = text();
+    const bool saved = p->presets.save ("Mi coro ñ"_u);
+    p->presets.loadFactory (0);
+    const bool loaded = p->presets.user().size() == 1 && p->presets.loadUser (p->presets.user()[0]);
+    check (saved && loaded && text() == mine, "Presets: uno propio se guarda y se recupera igual");
+    p->presets.folder.getChildFile ("roto.vcpreset").replaceWithText ("arrange=nan h1Level=1e30 =3 h2Mode= x=1");
+    p->presets.loadUser ("roto");
+    bool sane = ! p->presets.save ("..\\fuera") && ! p->presets.save ("");
+    for (auto* q : p->getParameters()) sane = sane && std::isfinite (q->getValue()) && q->getValue() >= 0.0f && q->getValue() <= 1.0f;
+    check (sane, "Presets: un archivo estropeado o un nombre no válido no hacen daño"_u);
+    p->presets.folder.deleteRecursively();
+
+    // La ventana se amplía sin deformarse y recuerda su tamaño.
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+    ed->setSize (1350, 900);
+    ed.reset();
+    juce::MemoryBlock state;
+    p->getStateInformation (state);
+    auto q = make (0);
+    q->setStateInformation (state.getData(), (int) state.getSize());
+    ed.reset (q->createEditor());
+    auto& inside = dynamic_cast<VocalChiefWindow&> (*ed).content();
+    check (ed->getWidth() == 1350 && ed->getHeight() == 900 && inside.getWidth() == 900 && inside.getHeight() == 600, "Ventana: se amplía y recuerda su tamaño"_u);
 }
 
 int main (int argc, char** argv)
@@ -2357,7 +2661,7 @@ int main (int argc, char** argv)
         }
         p->updateHarmony();
         std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
-        dynamic_cast<VocalChiefEditor*> (ed.get())->showChords (true);
+        dynamic_cast<VocalChiefWindow*> (ed.get())->content().showChords (true);
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
         juce::File out (juce::String::fromUTF8 (argv[2]));
         out.deleteFile();
@@ -2623,7 +2927,7 @@ int main (int argc, char** argv)
             p->track.waitUntilReady (60000);
         }
         std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
-        auto* window = dynamic_cast<VocalChiefEditor*> (ed.get());
+        auto* window = &dynamic_cast<VocalChiefWindow&> (*ed).content();
         window->showNotes (true);
         for (auto* child : window->getChildren())
             if (auto* notes = dynamic_cast<NoteEditor*> (child))
@@ -2657,7 +2961,7 @@ int main (int argc, char** argv)
         }
         else run (*p, steady (0.5, hz (57)), { block }, {});
         std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
-        auto& window = dynamic_cast<VocalChiefEditor&> (*ed);
+        auto& window = dynamic_cast<VocalChiefWindow&> (*ed).content();
         if (which == 2) window.showNotes (true);
         if (which == 3) window.showChords (true);
         window.showHelp (which == 3 ? VocalChiefEditor::Topic::Chords : which == 2 ? VocalChiefEditor::Topic::Notes : VocalChiefEditor::Topic::Tour);
@@ -2699,8 +3003,8 @@ int main (int argc, char** argv)
     const int part = argc > 2 && juce::String (argv[1]) == "--part" ? juce::String (argv[2]).getIntValue() : -1;
     const std::vector<std::vector<void (*)()>> parts {
         { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems, testClicks, testBypass,
-          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks },
-        { testArrangeTrack, testHarmonyTrack, testTrackMode, testTrackPlugin, testTrackState, testNoteEditing, testNoteTiming },
+          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks, testOptionsLive, testCharacter, testPresets },
+        { testOptionsTrack, testArrangeTrack, testHarmonyTrack, testTrackMode, testTrackPlugin, testTrackState, testNoteEditing, testNoteTiming },
         { testTrackFile, testCpu } };
     for (int i = 0; i < (int) parts.size(); ++i)
         if (part < 0 || part == i)

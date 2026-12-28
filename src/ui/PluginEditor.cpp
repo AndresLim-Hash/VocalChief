@@ -32,7 +32,7 @@ juce::String u8Text (const char* s) { return juce::String::fromUTF8 (s); }
 using Theme::noteName;
 }
 
-VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEditor (p), processor (p), noteEditor (p.track, [&p] { return p.songSeconds(); }, [&p] { return p.telemetry.playing.load(); }), chords (p), options (p)
+VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : processor (p), noteEditor (p.track, [&p] { return p.songSeconds(); }, [&p] { return p.telemetry.playing.load(); }), chords (p), options (p), character (p), map (p)
 {
     addChoice (engineMode, "mode");
     addChoice (key, "key");
@@ -43,6 +43,7 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
     addChoice (arrange, "arrange");
     addChoice (arrangeHeight, "arrangeHeight");
     addSlider (leadLevel, "leadLevel", Theme::silver);
+    addSlider (harmonyLevel, "harmonyLevel", Theme::silver);
     addSlider (gate, "gate", Theme::silver);
     addSlider (consonants, "consonants", Theme::silver);
     addSlider (glide, "glide", Theme::silver);
@@ -95,23 +96,58 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
         addSlider (s.semitones, id + "Semitones", Theme::voice (v));
         addSlider (s.level, id + "Level", Theme::voice (v));
         addSlider (s.pan, id + "Pan", Theme::voice (v));
+        for (auto* t : { &s.mute, &s.solo })
+        {
+            const bool mute = t == &s.mute;
+            t->box.setButtonText (mute ? "M" : "S");
+            t->box.setClickingTogglesState (true);
+            t->box.setColour (juce::TextButton::buttonColourId, Theme::well);
+            t->box.setColour (juce::TextButton::buttonOnColourId, mute ? Theme::danger.darker (0.3f) : Theme::warning.darker (0.4f));
+            t->box.setColour (juce::TextButton::textColourOffId, Theme::dim);
+            t->box.setColour (juce::TextButton::textColourOnId, Theme::text);
+            t->box.setColour (juce::ComboBox::outlineColourId, Theme::panelEdge);
+            addAndMakeVisible (t->box);
+            t->attachment = std::make_unique<State::ButtonAttachment> (processor.state, id + (mute ? "Mute" : "Solo"), t->box);
+        }
     }
     button (helpButton, "?", [this] { helpMenu(); });
+    button (characterButton, "Carácter", [this] { showCharacter (! character.isVisible()); });
+    button (presetsButton, "Presets", [this] { presetsMenu(); });
+    addAndMakeVisible (map);
+    addChildComponent (character);
     addChildComponent (chords);
     addChildComponent (options);
     addChildComponent (noteEditor); // tapa el resto cuando se abre
     addChildComponent (guide);      // el último: explica cualquier cosa de la ventana
     addTooltips();
-    setSize (900, 600);
+    setSize (width, height);
     timerCallback();
     startTimerHz (20);
 }
 
 VocalChiefEditor::~VocalChiefEditor() { stopTimer(); }
 
+void VocalChiefEditor::closePanels()
+{
+    noteEditor.setVisible (false);
+    chords.setVisible (false);
+    options.setVisible (false);
+    character.setVisible (false);
+}
+
+void VocalChiefEditor::showCharacter (bool on)
+{
+    if (on) closePanels();
+    character.setVisible (on);
+    resized();
+    if (on) characterButton.toFront (false);
+    guide.toFront (false);
+    timerCallback();
+}
+
 void VocalChiefEditor::showChords (bool on)
 {
-    if (on) { noteEditor.setVisible (false); options.setVisible (false); }
+    if (on) closePanels();
     chords.setVisible (on);
     resized();
     if (on) chordsButton.toFront (false);
@@ -121,7 +157,7 @@ void VocalChiefEditor::showChords (bool on)
 
 void VocalChiefEditor::showOptions (bool on)
 {
-    if (on) { noteEditor.setVisible (false); chords.setVisible (false); }
+    if (on) closePanels();
     options.setVisible (on);
     resized();
     if (on) optionsButton.toFront (false);
@@ -131,8 +167,11 @@ void VocalChiefEditor::showOptions (bool on)
 
 void VocalChiefEditor::showNotes (bool on)
 {
-    if (on && chords.isVisible()) showChords (false);
-    if (on && options.isVisible()) showOptions (false);
+    if (on && panelOpen())
+    {
+        closePanels();
+        resized();
+    }
     noteEditor.setVisible (on);
     if (on)
     {
@@ -188,6 +227,10 @@ void VocalChiefEditor::timerCallback()
                                            : live == Live::NoSignal ? "Tonalidad de Live: sin señal, sigue la última" : "Tonalidad de Live"));
     const auto chord = processor.chordName();
     chordsButton.setButtonText (chords.isVisible() ? juce::String ("Volver") : processor.chordSource() == vc::ChordSource::Off ? juce::String ("Acordes") : "Acordes: " + (chord.isEmpty() ? u8Text ("—") : chord));
+    map.setVisible (! panelOpen() && ! noteEditor.isVisible());
+    map.refresh();
+    characterButton.setButtonText (character.isVisible() ? "Volver" : u8Text ("Carácter"));
+    if (character.isVisible()) character.refresh();
     if (chords.isVisible()) chords.refresh();
     if (options.isVisible()) options.refresh();
     optionsButton.setVisible (options.isVisible() || processor.arrangeStyle() >= 0);
@@ -221,6 +264,8 @@ void VocalChiefEditor::resized()
     for (int v = 0; v < vc::numVoices; ++v)
     {
         auto& s = strips[(size_t) v];
+        s.mute.box.setBounds (stripArea (v).getX() + 48, stripArea (v).getY() + 7, 22, 19);
+        s.solo.box.setBounds (stripArea (v).getX() + 73, stripArea (v).getY() + 7, 22, 19);
         auto r = stripArea (v).reduced (10, 0).withTrimmedTop (56);
         s.mode.box.setBounds (r.removeFromTop (24));
         r.removeFromTop (5);
@@ -257,6 +302,11 @@ void VocalChiefEditor::resized()
     clearButton.setBounds (330, 174, 102, 24);
     notesButton.setBounds (454, 18, 110, 26);
     helpButton.setBounds (852, 18, 28, 26);
+    presetsButton.setBounds (578, 18, 150, 26);
+    characterButton.setBounds (character.isVisible() ? juce::Rectangle<int> (20, 72, 70, 25) : juce::Rectangle<int> (736, 18, 108, 26));
+    harmonyLevel.box.setBounds (cell (656, 3).withWidth (210));
+    map.setBounds (468, 96, 398, 102);
+    character.setBounds (0, 60, 900, 540);
     guide.setBounds (getLocalBounds());
     noteEditor.setBounds (0, 60, 900, 540);
     chords.setBounds (0, 60, 900, 540);
@@ -278,10 +328,7 @@ void VocalChiefEditor::paint (juce::Graphics& g)
     g.drawText ("CHIEF", 20 + vocalWidth, 10, 120, 32, juce::Justification::centredLeft);
     g.setFont (Theme::caps (10.0f));
     g.setColour (Theme::dim);
-    g.drawText (u8 ("BLACKPANDA  ·  ") + (processor.trackMode() ? "PISTA" : "LIVE") + u8 ("  ·  ") + juce::String (JucePlugin_VersionString), 20, 40, 400, 14, juce::Justification::centredLeft);
-    g.setFont (Theme::font (12.0f));
-    g.drawText (juce::AudioProcessor::getWrapperTypeDescription (processor.wrapperType) + u8 ("   ·   ") + juce::String (processor.getSampleRate() / 1000.0, 1)
-                    + " kHz", 580, 21, 262, 20, juce::Justification::centredRight);
+    g.drawText (u8 ("BLACKPANDA  ·  ") + (processor.trackMode() ? "PISTA" : "LIVE") + u8 ("  ·  ") + juce::String (JucePlugin_VersionString) + u8 ("  ·  ") + juce::String (processor.getSampleRate() / 1000.0, 1) + " kHz", 20, 40, 420, 14, juce::Justification::centredLeft);
 
     // Voz principal: qué está haciendo y qué nota se ha decidido.
     if (processor.trackMode())
@@ -306,37 +353,7 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         row (g, r, "Nivel", rms > 1.0e-5f ? juce::String (juce::Decibels::gainToDecibels (rms), 1) + " dBFS" : juce::String ("silencio"));
     }
 
-    // Conexiones con el DAW.
-    {
-        auto area = juce::Rectangle<int> (454, 66, 426, 140);
-        drawPanel (g, area, "CONEXIONES", Theme::pink);
-        auto r = area.reduced (14, 0).withTrimmedTop (32);
-        const int count = t.midiNoteOns.load();
-        row (g, r, "MIDI", count > 0 ? juce::String (count) + u8 (" notas · última ") + noteName (t.lastNote.load()) + " (canal " + juce::String (t.lastChannel.load()) + ")"
-                                     : u8 ("no llega"), count > 0 ? Theme::good : Theme::dim);
-        row (g, r, "Sidechain", t.sidechainChannels.load() > 0 ? juce::String ("conectado") : juce::String ("sin conectar"),
-             t.sidechainChannels.load() > 0 ? Theme::good : Theme::dim);
-        const int aux = t.activeAuxOutputs.load(), onMain = t.voicesOnMain.load();
-        juce::String outText = t.stemsActive.load() ? "STEMS" : "MIX";
-        juce::Colour outColour = Theme::text;
-        if (t.stemsFallback.load())
-        {
-            outText = u8 ("MIX: ninguna pista usa H1-H4 todavía");
-            outColour = Theme::warning;
-        }
-        else if (onMain != 0)
-        {
-            outText = "STEMS; por la principal:";
-            for (int v = 0; v < vc::numVoices; ++v)
-                if ((onMain >> v) & 1)
-                    outText << " H" << (v + 1);
-            outColour = Theme::warning;
-        }
-        row (g, r, "Salida", outText, outColour);
-        row (g, r, "Salidas H1-H4", juce::String (aux) + " de 4 conectadas", aux > 0 ? Theme::good : Theme::dim);
-        row (g, r, "Latencia", t.latencyPending.load() ? u8 ("se aplicará al parar el transporte") : juce::String (t.latencyApplied.load()) + " muestras",
-             t.latencyPending.load() ? Theme::warning : Theme::text);
-    }
+    drawPanel (g, { 454, 66, 426, 140 }, "MAPA DE VOCES", Theme::silver);
 
     // Voces H1-H4 (colores de voz, D-044).
     for (int v = 0; v < vc::numVoices; ++v)
@@ -392,15 +409,94 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         g.setFont (Theme::font (12.0f));
         g.setColour (Theme::dim);
     }
-    auto help = juce::Rectangle<int> (580, 528, 286, 56);
-    if (tracking)
+    // Conexiones con el DAW: lo que llega, por dónde sale y lo que falte.
+    const int count = t.midiNoteOns.load(), aux = t.activeAuxOutputs.load(), onMain = t.voicesOnMain.load();
+    g.drawText ("MIDI: " + (count > 0 ? noteName (t.lastNote.load()) + " (canal " + juce::String (t.lastChannel.load()) + ")" : u8 ("no llega")) + u8 ("   ·   Sidechain: ")
+                    + (t.sidechainChannels.load() > 0 ? "conectado" : "sin conectar"), 580, 553, 290, 15, juce::Justification::centredLeft);
+    juce::String text;
+    auto colour = Theme::warning;
+    if (t.latencyPending.load()) text = u8 ("La latencia nueva se aplicará al parar la canción");
+    else if (t.stemsFallback.load()) text = u8 ("STEMS: ninguna pista usa H1-H4 todavía; suena en MIX");
+    else if (onMain != 0)
     {
-        g.drawFittedText (u8 ("1. Pulsa «Capturar» y reproduce la canción, o arrastra un archivo de audio.\n"
-                              "2. Elige tonalidad, acordes y reparto. 3. «Editar notas»."), help, juce::Justification::topLeft, 4);
-        return;
+        text = "STEMS; por la principal:";
+        for (int v = 0; v < vc::numVoices; ++v)
+            if ((onMain >> v) & 1) text << " H" << (v + 1);
     }
-    g.drawFittedText (u8 ("Tesitura: la más aguda que cubra tu voz. Grave llega a Re2, Media a La2 y Aguda a Mi3."),
-                      help, juce::Justification::topLeft, 4);
+    else
+    {
+        text = (t.stemsActive.load() ? "STEMS: " + juce::String (aux) + " de 4 salidas" : juce::String ("MIX")) + u8 ("   ·   Latencia: ") + juce::String (t.latencyApplied.load()) + " muestras";
+        colour = Theme::dim;
+    }
+    g.setColour (colour);
+    g.drawText (text, 580, 568, 290, 15, juce::Justification::centredLeft);
+}
+
+//==============================================================================
+void VocalChiefEditor::presetsMenu()
+{
+    juce::PopupMenu m;
+    const auto made = vc::Presets::factory(), own = processor.presets.user();
+    for (int i = 0; i < made.size(); ++i) m.addItem (1 + i, made[i]);
+    if (! own.isEmpty()) m.addSeparator();
+    for (int i = 0; i < own.size(); ++i) m.addItem (1000 + i, own[i]);
+    m.addSeparator();
+    m.addItem (900, "Guardar como...");
+    m.addItem (901, "Abrir la carpeta", processor.presets.folder.isDirectory());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (presetsButton), [w = juce::Component::SafePointer<VocalChiefEditor> (this), made, own] (int r) {
+        if (w == nullptr || r == 0) return;
+        auto& presets = w->processor.presets;
+        if (r == 900) { w->savePreset(); return; }
+        if (r == 901) { presets.folder.revealToUser(); return; }
+        if (r >= 1000 && presets.loadUser (own[r - 1000])) w->presetName = own[r - 1000];
+        if (r < 900) { presets.loadFactory (r - 1); w->presetName = made[r - 1]; }
+        w->presetsButton.setButtonText (w->presetName);
+    });
+}
+
+void VocalChiefEditor::savePreset()
+{
+    asking = std::make_unique<juce::AlertWindow> ("Guardar preset", u8Text ("Guarda las voces, el reparto y el carácter. La tonalidad y los acordes son de cada canción y no entran."), juce::MessageBoxIconType::NoIcon, this);
+    asking->addTextEditor ("name", presetName, "Nombre:");
+    asking->addButton ("Guardar", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    asking->addButton ("Cancelar", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    asking->enterModalState (true, juce::ModalCallbackFunction::create ([w = juce::Component::SafePointer<VocalChiefEditor> (this)] (int r) {
+        if (w == nullptr || w->asking == nullptr) return;
+        const auto name = w->asking->getTextEditorContents ("name").trim();
+        w->asking->setVisible (false);
+        if (r != 1) return;
+        auto& presets = w->processor.presets;
+        const auto store = [w, name] {
+            if (w == nullptr) return;
+            const bool good = w->processor.presets.save (name);
+            if (good) w->presetName = name;
+            w->presetsButton.setButtonText (good ? name : u8Text ("No se pudo guardar"));
+        };
+        if (vc::Presets::validName (name) && presets.user().contains (name, true))
+            juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::NoIcon, "Guardar preset", u8Text ("Ya hay uno llamado «") + name + u8Text ("». ¿Lo sustituyo?"), "Sustituir", "Cancelar", w.getComponent(),
+                                                juce::ModalCallbackFunction::create ([store] (int yes) { if (yes == 1) store(); }));
+        else store();
+    }));
+}
+
+//==============================================================================
+VocalChiefWindow::VocalChiefWindow (VocalChiefProcessor& p) : AudioProcessorEditor (p), processor (p), inside (p)
+{
+    addAndMakeVisible (inside);
+    constexpr int w = VocalChiefEditor::width, h = VocalChiefEditor::height;
+    setResizable (true, true);
+    getConstrainer()->setFixedAspectRatio ((double) w / h);
+    setResizeLimits (w * 3 / 4, h * 3 / 4, w * 5 / 2, h * 5 / 2);
+    const float scale = juce::jlimit (0.75f, 2.5f, p.windowScale.load());
+    setSize (juce::roundToInt (scale * w), juce::roundToInt (scale * h));
+    ready = true;
+}
+
+void VocalChiefWindow::resized()
+{
+    const float scale = (float) getWidth() / (float) VocalChiefEditor::width;
+    inside.setTransform (juce::AffineTransform::scale (scale));
+    if (ready) processor.windowScale = scale;
 }
 
 /** Panel del modo Pista: estado, forma de onda capturada y cursor de la canción. */

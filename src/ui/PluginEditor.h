@@ -1,14 +1,15 @@
-// VocalChief: ventana de trabajo de la Etapa 5. No es la interfaz final (Etapa 10): da acceso a todos los parámetros y
-// muestra el análisis de la voz. Usa los tokens de la familia (SHARED_DESIGN_SYSTEM.md §2).
+// VocalChief: contenido de la ventana, siempre a 900 x 600; VocalChiefWindow lo amplía o lo reduce. Usa los tokens de la familia (SHARED_DESIGN_SYSTEM.md §2).
 #pragma once
 
 #include "../plugin/PluginProcessor.h"
+#include "CharacterPanel.h"
 #include "ChordPanel.h"
 #include "NoteEditor.h"
 #include "OptionsPanel.h"
 #include "Guide.h"
+#include "VoiceMap.h"
 
-class VocalChiefEditor : public juce::AudioProcessorEditor, private juce::Timer, public juce::FileDragAndDropTarget
+class VocalChiefEditor : public juce::Component, private juce::Timer, public juce::FileDragAndDropTarget
 {
 public:
     explicit VocalChiefEditor (VocalChiefProcessor&);
@@ -23,9 +24,12 @@ public:
     void showNotes (bool);
     void showChords (bool);
     void showOptions (bool);
+    void showCharacter (bool);
+    CharacterPanel& characterPanel() noexcept { return character; }
+    static constexpr int width = 900, height = 600;
     OptionsPanel& optionsPanel() noexcept { return options; }
     ChordPanel& chordPanel() noexcept { return chords; }
-    enum class Topic { Tour, Live, Notes, Chords, Options };
+    enum class Topic { Tour, Live, Notes, Chords, Options, Character };
     void showHelp (Topic);                  // la visita entera, MASTER LINK o el editor de notas
     Guide& helpGuide() noexcept { return guide; }
     static juce::File manual();             // el PDF, o un archivo vacío si no está
@@ -42,7 +46,7 @@ private:
     using Choice = Control<juce::ComboBox, State::ComboBoxAttachment>;
     using Fader = Control<juce::Slider, State::SliderAttachment>;
     using Toggle = Control<juce::ToggleButton, State::ButtonAttachment>;
-    struct Strip { Choice mode, degrees; Fader semitones, level, pan; };
+    struct Strip { Choice mode, degrees; Fader semitones, level, pan; Control<juce::TextButton, State::ButtonAttachment> mute, solo; };
 
     void timerCallback() override;
     void addChoice (Choice&, const juce::String& id);
@@ -51,21 +55,43 @@ private:
     void paintTrack (juce::Graphics&);
     void addTooltips();
     void helpMenu();
+    void presetsMenu();
+    void savePreset();
+    void closePanels();
+    bool panelOpen() const { return chords.isVisible() || options.isVisible() || character.isVisible(); }
     std::vector<Guide::Step> steps (Topic);
 
     VocalChiefProcessor& processor;
     Choice engineMode, key, scale, reg, midiMode, output, arrange, arrangeHeight;
-    Fader leadLevel, gate, consonants, glide, natural, hardness, variation;
+    Fader harmonyLevel, leadLevel, gate, consonants, glide, natural, hardness, variation;
     Toggle align, trackLead, keyFromLive;
-    juce::TextButton captureButton, placeButton, clearButton, notesButton, chordsButton, optionsButton, helpButton;
+    juce::TextButton captureButton, placeButton, clearButton, notesButton, chordsButton, optionsButton, characterButton, presetsButton, helpButton;
     NoteEditor noteEditor;
     ChordPanel chords;
     OptionsPanel options;
+    CharacterPanel character;
+    VoiceMap map;
     Guide guide;
     juce::TooltipWindow tooltips { this, 600 };
     juce::uint32 confirmUntil = 0; // capturar de nuevo borra los retoques: pide un segundo clic
     bool dragging = false;
+    juce::String presetName;
+    std::unique_ptr<juce::AlertWindow> asking;
     std::array<Strip, vc::numVoices> strips;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefEditor)
+};
+
+/** La ventana del plugin: el contenido, ampliado o reducido sin deformarse. El tamaño se guarda con el proyecto. */
+class VocalChiefWindow : public juce::AudioProcessorEditor
+{
+public:
+    explicit VocalChiefWindow (VocalChiefProcessor&);
+    VocalChiefEditor& content() noexcept { return inside; }
+    void resized() override;
+
+private:
+    VocalChiefProcessor& processor;
+    VocalChiefEditor inside;
+    bool ready = false;
 };

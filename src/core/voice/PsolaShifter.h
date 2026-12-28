@@ -93,7 +93,8 @@ public:
         en las notas. Se aplica a cada tipo de grano por separado, así que no hay que adivinar dónde empieza cada uno. */
     void setClarity (bool on) noexcept { clarity = on; }
     /** Timbre de una voz: escala sus formantes (1 = los de la lead; > 1, más pequeña y clara). Lee como mucho
-        |1 - escala| semigranos por delante: hay que dar ese margen con `lookahead` en prepare(). */
+        |1 - escala| semigranos por delante. Lo que no quepa en el `lookahead` de prepare() se gana tomando un periodo algo
+        más antiguo, solo en esa voz: la latencia no cambia. */
     void setTimbre (int v, float formantScale) noexcept { voices[(size_t) v].timbre = formantScale; }
     const PitchTracker& pitch() const noexcept { return tracker; }
     int samplesUntilFrame() const noexcept { return tracker.samplesUntilFrame(); }
@@ -274,9 +275,16 @@ private:
         }
 
         const Stream& st = streams[(size_t) v.stream];
+        double back = 0.0;
+        if (v.timbre > 1.0f)
+        {
+            const auto& f = tracker.frame();
+            back = std::max (0.0, 1.1 * (v.timbre - 1.0) * std::max (f.voiced ? f.period : 0.0f, unvoicedSpacing) - ahead);
+        }
+        const double newest = (double) (now - 2);
         for (;;)
         {
-            const double limit = v.ts + look;
+            const double limit = v.ts + look - back;
             if (v.cursor < st.head - markCapacity + 8)
                 v.cursor = st.head - markCapacity + 8;
             if (v.cursor < 0)
@@ -319,7 +327,7 @@ private:
             if (off > -gr.L)
             {
                 const float w = 0.5f + 0.5f * std::cos ((float) (3.14159265358979323846 * off / gr.L));
-                (gr.voiced ? y : consonant) += gr.gain * w * read (gr.a + off * v.timbre);
+                (gr.voiced ? y : consonant) += gr.gain * w * read (back > 0.0 ? std::min (gr.a + off * v.timbre, newest) : gr.a + off * v.timbre);
             }
             ++g;
         }

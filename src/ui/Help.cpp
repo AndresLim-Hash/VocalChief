@@ -19,6 +19,9 @@ void VocalChiefEditor::addTooltips()
     arrange.box.setTooltip (u8 ("Por intervalos: cada voz en Diatónico sigue el suyo. Con un estilo, se reparten entre ellas las notas del acorde: H1 es la más aguda."));
     arrangeHeight.box.setTooltip (u8 ("Dónde van las voces del reparto: donde diga el estilo, o todas por encima o por debajo de la tuya."));
     optionsButton.setTooltip (u8 ("Cuatro soluciones para cada acorde: segura, con color, abierta e independiente. Elige la que más te guste en cada uno."));
+    characterButton.setTooltip (u8 ("El timbre y el vibrato de cada armonía, para que parezcan personas distintas."));
+    presetsButton.setTooltip (u8 ("Voces ya preparadas, y las que guardes tú. No cambian la tonalidad ni los acordes."));
+    harmonyLevel.box.setTooltip (u8 ("Volumen de las cuatro armonías a la vez."));
     reg.box.setTooltip (u8 ("Elige la más aguda que cubra tu voz: cuanto más aguda, antes llegan las armonías. Cambia al parar la canción."));
     midiMode.box.setTooltip (u8 ("Para las voces en modo MIDI. Un canal por altura: la nota más aguda va a la primera voz. "
                                  "Canales 1-4: cada canal lleva una voz."));
@@ -45,6 +48,8 @@ void VocalChiefEditor::addTooltips()
         s.degrees.box.setTooltip (name + u8 (": distancia a tu voz dentro de la escala."));
         s.semitones.box.setTooltip (name + u8 (": distancia a tu voz en semitonos, siempre la misma."));
         s.level.box.setTooltip ("Volumen de " + name + ".");
+        s.mute.box.setTooltip ("Calla " + name + ".");
+        s.solo.box.setTooltip (u8 ("Deja sonar solo ") + name + u8 (" y las demás que tengan la S. Tu voz no se calla: baja «Nivel lead»."));
         s.pan.box.setTooltip (name + u8 (": izquierda o derecha. A 0, en el centro."));
     }
 }
@@ -74,6 +79,7 @@ void VocalChiefEditor::helpMenu()
     m.addItem (3, "Editor de notas", noteEditor.isVisible());
     m.addItem (6, "Acordes");
     m.addItem (7, "Alternativas A-D");
+    m.addItem (8, u8 ("Carácter"));
     m.addSeparator();
     m.addItem (4, u8 ("Guía (PDF)"), manual() != juce::File());
     m.addSeparator();
@@ -83,6 +89,7 @@ void VocalChiefEditor::helpMenu()
         if (r >= 1 && r <= 3) w->showHelp (r == 1 ? Topic::Tour : r == 2 ? Topic::Live : Topic::Notes);
         if (r == 6) w->showHelp (Topic::Chords);
         if (r == 7) w->showHelp (Topic::Options);
+        if (r == 8) w->showHelp (Topic::Character);
         if (r == 4) manual().startAsProcess();
     });
 }
@@ -91,6 +98,8 @@ void VocalChiefEditor::showHelp (Topic topic)
 {
     if (topic != Topic::Notes && noteEditor.isVisible())
         showNotes (false);
+    if ((topic == Topic::Character) != character.isVisible())
+        showCharacter (topic == Topic::Character);
     if ((topic == Topic::Options) != options.isVisible())
         showOptions (topic == Topic::Options);
     if ((topic == Topic::Chords) != chords.isVisible())
@@ -125,6 +134,13 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
                   "", "En Pista, reproduce la canción una vez para que lleguen."),
             step ("CORREGIR", "Escribir lo recibido los pasa a texto para que cambies los que no estén bien.", [this] { return chords.toolsArea() + chords.getPosition(); },
                   "", "De oído se equivoca más que por MIDI: conviene revisarlo.")
+        };
+    if (topic == Topic::Character)
+        return {
+            step ("COMBINACIONES", "Cuatro puntos de partida: todas como tú, un coro, tú doblado o voces muy distintas.", [this] { return character.quickArea() + character.getPosition(); },
+                  "Elige Coro y compáralo con Natural."),
+            step ("VOZ A VOZ", "Timbre hace la voz más grande o más pequeña sin cambiar la nota. Vibrato propio entra en las notas largas.", [this] { return character.voicesArea() + character.getPosition(); },
+                  "", "Con más de 2 o 3 semitonos de timbre, el cambio deja de sonar natural.")
         };
     if (topic == Topic::Options)
     {
@@ -170,7 +186,7 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
     else
         t.push_back (step ("TU VOZ", "Lo que VocalChief está oyendo: la nota, la afinación y el nivel. En verde, la nota es segura.", zone ({ 20, 66, 426, 140 }),
                            "Canta una nota larga y mira si la reconoce.", "Funciona con una voz sola: si en la pista suena algo más, las armonías fallan."));
-    t.push_back (step ("CONEXIONES", "Lo que llega de tu DAW y por dónde salen las voces. Mira aquí si una armonía no suena.", zone ({ 454, 66, 426, 140 })));
+    t.push_back (step ("MAPA DE VOCES", "En blanco, tu voz; en su color, cada armonía. Arriba, los acordes.", zone ({ 454, 66, 426, 140 })));
     t.push_back (step ("CADA ARMONÍA", "Cuatro voces, de H1 a H4. Cada una tiene su modo, su distancia a tu voz, su volumen y su sitio en el estéreo.",
                        [this] { return stripArea (0); },
                        "Pon H1 en Diatónico y elige «3ª arriba».",
@@ -189,6 +205,9 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
                                   [this] { return leadLevel.box.getBounds().getUnion (variation.box.getBounds()).withLeft (295); })
                           : step ("CÓMO SUENAN", "Puerta corta las armonías en los silencios. Consonantes y Natural las hacen más claras o más humanas. Glide las hace resbalar entre notas.",
                                   [this] { return leadLevel.box.getBounds().getUnion (natural.box.getBounds()).withLeft (295); }));
+    t.push_back (step ("CONEXIONES", "Lo que llega de tu DAW y por dónde salen las voces. En amarillo, lo que necesita tu atención.", zone ({ 576, 550, 292, 34 })));
+    t.push_back (step ("PRESETS Y CARÁCTER", "Presets trae voces ya preparadas y guarda las tuyas. Carácter da a cada armonía su timbre y su vibrato.",
+                       [this] { return presetsButton.getBounds().getUnion (characterButton.getBounds()); }));
     t.push_back (step ("AYUDA", "Aquí vuelves a abrir esta visita y la guía en PDF. Y si dejas el ratón quieto sobre un control, te dice qué hace.",
                        [this] { return helpButton.getBounds(); }));
     return t;

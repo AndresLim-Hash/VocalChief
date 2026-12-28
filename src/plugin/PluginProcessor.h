@@ -7,6 +7,7 @@
 #include "../core/harmony/ChordRecognizer.h"
 #include "HarmonyBook.h"
 #include "TrackMode.h"
+#include "Presets.h"
 #include "../link/MasterLink.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -125,6 +126,9 @@ public:
 
     static constexpr int firstDegree = -9;               // índice 0 del parámetro de grados
 
+    vc::Presets presets { state };
+    std::atomic<float> windowScale { 1.0f };             // tamaño de la ventana; se guarda con el proyecto
+
 private:
     masterlink::Key liveKey() const noexcept;
     void updateChord (double beat, double seconds);
@@ -180,13 +184,13 @@ private:
     bool snapGains = true;
     int auxActive = 0;
 
-    struct VoiceParams { std::atomic<float>*mode, *semitones, *degrees, *level, *pan; };
+    struct VoiceParams { std::atomic<float>*mode, *semitones, *degrees, *level, *pan, *timbre, *vibrato, *mute, *solo; };
     std::array<VoiceParams, vc::numVoices> voiceParams {};
     std::atomic<float>*modeParam = nullptr, *trackLeadParam = nullptr, *hardnessParam = nullptr, *variationParam = nullptr;
     std::atomic<float>*outputModeParam = nullptr, *midiModeParam = nullptr, *registerParam = nullptr, *alignParam = nullptr,
         *leadLevelParam = nullptr, *gateParam = nullptr, *consonantsParam = nullptr, *naturalParam = nullptr, *glideParam = nullptr, *keyParam = nullptr,
         *scaleParam = nullptr, *keyFromLiveParam = nullptr, *chordsParam = nullptr, *latchParam = nullptr,
-        *arrangeParam = nullptr, *heightParam = nullptr;
+        *arrangeParam = nullptr, *heightParam = nullptr, *harmonyLevelParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefProcessor)
 };

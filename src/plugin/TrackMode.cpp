@@ -287,7 +287,7 @@ struct Worker : juce::Thread
 
 bool TrackMode::Settings::operator== (const Settings& o) const
 {
-    if (enabled != o.enabled || ! (scale == o.scale) || hardness != o.hardness || variation != o.variation || harmony != o.harmony || start != o.start || style != o.style || height != o.height)
+    if (enabled != o.enabled || ! (scale == o.scale) || hardness != o.hardness || variation != o.variation || harmony != o.harmony || start != o.start || style != o.style || height != o.height || character != o.character)
         return false;
     for (size_t v = 0; v < voices.size(); ++v)
         if (voices[v].mode != o.voices[v].mode || voices[v].semitones != o.voices[v].semitones || voices[v].degrees != o.voices[v].degrees)
@@ -1217,7 +1217,8 @@ track::VoicePlan TrackMode::planFor (const Settings& s, const NoteList& l, int v
     std::vector<track::Note> sung;
     std::vector<track::Goal> goals;
     std::vector<VoiceEdit> edits; // de cada trozo
-    bool gains = false, timbres = false;
+    const auto own = s.character[(size_t) voice];
+    bool gains = false, timbres = own.formants != 0.0f;
     track::VoicePlan p;
     p.map = timeMap (l, *tune, voice);
     for (const auto& n : l)
@@ -1252,7 +1253,7 @@ track::VoicePlan TrackMode::planFor (const Settings& s, const NoteList& l, int v
         track::detail::boxSmooth (out, ramp);
     };
     if (gains)   fill (p.gain, [] (const VoiceEdit& e) { return e.mute ? 0.0f : std::pow (10.0f, e.gain / 20.0f); });
-    if (timbres) fill (p.timbre, [] (const VoiceEdit& e) { return std::pow (2.0f, e.timbre / 12.0f); });
+    if (timbres) fill (p.timbre, [&] (const VoiceEdit& e) { return std::pow (2.0f, (e.timbre + own.formants) / 12.0f); });
 
     if (! p.map.empty())
     {
@@ -1271,6 +1272,18 @@ track::VoicePlan TrackMode::planFor (const Settings& s, const NoteList& l, int v
             p.shift[(size_t) i] += goals[(size_t) k].keep * extra[(size_t) i];
         }
     }
+    if (own.vibrato > 0.0f)
+        // Como en LIVE: entra tras un cuarto de segundo en cada nota y se va antes de que acabe.
+        for (size_t k = 0; k < sung.size(); ++k)
+        {
+            const double from = p.map.empty() ? sung[k].first : track::detail::outOf (p.map, sung[k].first), to = p.map.empty() ? sung[k].last + 1 : track::detail::outOf (p.map, sung[k].last + 1);
+            for (int i = std::max (0, (int) std::ceil (from)); i < std::min ((double) frames, to); ++i)
+            {
+                const double t = (i - from) * contour.hop, left = (to - i) * contour.hop;
+                const double depth = std::clamp ((t - 0.25) / 0.3, 0.0, 1.0) * std::clamp (left / 0.08, 0.0, 1.0);
+                p.shift[(size_t) i] += LiveEngine::vibratoDepth * own.vibrato * (float) (depth * std::sin (juce::MathConstants<double>::twoPi * LiveEngine::vibratoHz[voice] * t));
+            }
+        }
     return p;
 }
 
@@ -1382,6 +1395,13 @@ void TrackMode::renderVoices (const Settings& wanted)
             o.cancel = &cancel;
             const size_t size = source.x.size();
             std::vector<float> y;
+            if (whole && s.character[v].formants != 0.0f)
+            {
+                // El tono se iguala con la voz antes de cambiarle el timbre: después, igualarlo desharía el cambio.
+                auto plain = made->plan;
+                plain.timbre.clear();
+                track::renderRange (source.x, source.rate, contour, plain, o, made->tone, 0, size);
+            }
             if (whole)
                 y = track::renderRange (source.x, source.rate, contour, made->plan, o, made->tone, 0, size);
             else
