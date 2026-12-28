@@ -34,8 +34,25 @@ Salvo la primera fila, son tonos y melodías sintéticas. **Nadie ha escuchado t
 ## Instalador
 Probado en una carpeta aislada, sobre la 0.11.1: 10 de 10 comprobaciones.
 
+## Ableton Live 12, con la 0.13.0 instalada (28-12-2026)
+Proyectos propios de prueba: ocho tonos con un acorde por compás y una voz real, salida STEMS, H1 con timbre +3 y H4 con −3.
+
+| Qué | Resultado |
+|---|---|
+| Alternativas por acorde (Am: B, Fa: C, Sol: D), LIVE y Pista | cada voz canta la nota mostrada, a ±2 cents, también con el timbre cambiado; sin choques ni cruces |
+| Exportar, guardar, reabrir y exportar otra vez, LIVE | idéntico bit a bit en las 4 voces |
+| Lo mismo en Pista | mismas notas y elecciones; H1 y H4 idénticas; H2 y H3 difieren a −37 y −44 dB (KI-026) |
+| Favorita, soltar todos, deshacer y rehacer | bien |
+| Mute, solo, mapa de voces, menú de presets y cargar «Coro soul» | bien |
+| Cambiar el tamaño de la ventana | bien, de 1,14 a 0,85 aproximadamente |
+| Pista abierta sin haber reproducido nunca con acordes escritos | acordes corridos dos compases hasta el primer Play (KI-025) |
+
+Durante la prueba pareció que «Carácter», «Acordes» y «Alternativas» no se abrían. No era del plugin: otra ventana, invisible en las capturas, tapaba esos botones y recibía los clics.
+
+No se ha probado «Guardar como…» de los presets en Live, ni la 0.13.0 con MASTER LINK conectado y los acordes de Live.
+
 ## Sin hacer
 - Confianza de cada nota en el editor (RF-UI-02), consonantes por voz (RF-VOC-06), archivo de referencia en el Standalone (RF-HOST-06) y avanzar los acordes a mano sin transporte (RF-PRG-05).
 - Comparar 2–3 distribuciones de ventana (D-091).
 - Auditoría: sesión de 2 horas, ASan, RTSan y pluginval.
-- Ableton Live con la 0.13.0, otros DAW y macOS.
+- Otros DAW y macOS.
