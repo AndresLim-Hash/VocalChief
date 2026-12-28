@@ -169,7 +169,7 @@ figcaption b { color: var(--ink); }
 
 /* un capítulo corto comparte página con el anterior */
 h2.cap.sigue { break-before: auto; margin-top: 11mm; }
-figure.media img { width: 78%; }
+figure.media img { width: 60%; }
 figure.anotada.compacta { width: 84%; margin-left: 0; }
 figure.chica img { width: 66%; }
 /* solo la parte de la ventana de la que se habla */

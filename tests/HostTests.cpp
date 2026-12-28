@@ -16,11 +16,11 @@
 #include <vector>
 
 // --- Contador de reservas de memoria (solo se arma alrededor de processBlock).
-static std::atomic<bool> g_armed { false };
+static thread_local bool g_armed = false; // cada hilo lo suyo: solo cuenta lo que reserva processBlock
 static std::atomic<long> g_allocs { 0 };
 void* operator new (std::size_t n)
 {
-    if (g_armed.load (std::memory_order_relaxed))
+    if (g_armed)
         g_allocs.fetch_add (1, std::memory_order_relaxed);
     if (void* p = std::malloc (n ? n : 1))
         return p;
@@ -2566,6 +2566,67 @@ void testCharacter()
     check (silent.getMagnitude (0, 0, silent.getNumSamples()) == 0.0f && std::abs (soft.getRMSLevel (0, 24000, 24000) / full.getRMSLevel (0, 24000, 24000) - 0.1f) < 0.002f, "Mezcla: mute calla y el nivel de las armonías baja las cuatro"_u);
 }
 
+/** Carácter en Pista: cambia timbre y vibrato, no la nota ni el nivel, y vuelve igual al reabrir. */
+void testCharacterTrack()
+{
+    FakeHead head;
+    const auto song = testSong();
+    const std::vector<float> none (song.size(), 0.0f);
+    auto p = makeTrack (head);
+    allModes (*p, vc::VoiceMode::Off);
+    set (*p, "h1Mode", 1.0f);
+    set (*p, "h1Semitones", 4.0f);
+    p->track.arm();
+    playSong (*p, head, song, 0, (int) song.size());
+    stopSong (*p, head);
+    const auto with = [&] (VocalChiefProcessor& q, float timbre, float vibrato) {
+        set (q, "h1Timbre", timbre);
+        set (q, "h1Vibrato", vibrato);
+        q.track.waitUntilReady (30000);
+        return playSong (q, head, none, 0, (int) song.size());
+    };
+    // Reparto de la energía por armónicos de la nota cantada (La3 + 4 = Do#4).
+    const auto centre = [] (const juce::AudioBuffer<float>& b) {
+        const auto* x = b.getReadPointer (0) + (int) (0.8 * sr);
+        double sum = 0.0, weighted = 0.0;
+        for (int k = 1; k * hz (61) < 9000.0; ++k)
+        {
+            const double w = juce::MathConstants<double>::twoPi * k * hz (61) / sr;
+            double re = 0.0, im = 0.0;
+            for (int i = 0; i < 24000; ++i) { re += x[i] * std::cos (w * i); im += x[i] * std::sin (w * i); }
+            const double a = std::sqrt (re * re + im * im);
+            sum += a;
+            weighted += a * k;
+        }
+        return weighted / sum;
+    };
+    const auto level = [] (const juce::AudioBuffer<float>& b) { return juce::Decibels::gainToDecibels (b.getRMSLevel (0, (int) (0.7 * sr), (int) (0.7 * sr))); };
+    const auto plain = with (*p, 0.0f, 0.0f), small = with (*p, 4.0f, 0.0f), big = with (*p, -4.0f, 0.0f);
+    const double c0 = centre (plain), c1 = centre (small), c2 = centre (big);
+    check (c2 < c0 * 0.97 && c1 > c0 * 1.03, "Carácter en Pista: de oscuro a claro ("_u + juce::String (c2, 2) + ", " + juce::String (c0, 2) + ", " + juce::String (c1, 2) + ")");
+    const float n0 = noteIn (plain, 0.7, 1.4), n1 = noteIn (small, 0.7, 1.4), n2 = noteIn (big, 0.7, 1.4);
+    const float d1 = level (small) - level (plain), d2 = level (big) - level (plain);
+    check (std::abs (n1 - n0) < 0.1f && std::abs (n2 - n0) < 0.1f && std::abs (d1) < 3.0f && std::abs (d2) < 3.0f,
+           "Carácter en Pista: misma nota, y el nivel se mueve "_u + juce::String (d2, 2) + " y " + juce::String (d1, 2) + " dB");
+    const auto shaky = with (*p, 0.0f, 100.0f);
+    double lo = 200.0, hi = 0.0;
+    for (int i = (int) (0.95 * sr); i < (int) (1.4 * sr); i += 1200)
+        if (const double n = heard (shaky.getReadPointer (0), i, 3000); n > 0.0) { lo = std::min (lo, n); hi = std::max (hi, n); }
+    check (hi - lo > 0.4 && hi - lo < 1.3, "Carácter en Pista: el vibrato mueve "_u + juce::String (hi - lo, 2) + " semitonos");
+    const auto both = with (*p, 2.0f, 50.0f);
+    juce::MemoryBlock saved;
+    p->getStateInformation (saved);
+    auto q = makeTrack (head);
+    q->setStateInformation (saved.getData(), (int) saved.getSize());
+    q->track.waitUntilReady (30000);
+    const auto again = playSong (*q, head, none, 0, (int) song.size());
+    float worst = 0.0f;
+    for (int i = 0; i < both.getNumSamples(); ++i) worst = std::max (worst, std::abs (both.getSample (0, i) - again.getSample (0, i)));
+    check (worst < 1.0e-5f, "Carácter en Pista: al reabrir suena igual (diferencia "_u + juce::String (worst, 6) + ")");
+    p->setPlayHead (nullptr);
+    q->setPlayHead (nullptr);
+}
+
 void testPresets()
 {
     auto p = make (0b1111);
@@ -2603,6 +2664,7 @@ void testPresets()
     ed.reset (q->createEditor());
     auto& inside = dynamic_cast<VocalChiefWindow&> (*ed).content();
     check (ed->getWidth() == 1350 && ed->getHeight() == 900 && inside.getWidth() == 900 && inside.getHeight() == 600, "Ventana: se amplía y recuerda su tamaño"_u);
+    ed.reset();
 }
 
 int main (int argc, char** argv)
@@ -2637,6 +2699,68 @@ int main (int argc, char** argv)
         juce::FileOutputStream os (out);
         juce::PNGImageFormat().writeImageToStream (img, os);
         ed.reset();
+        return 0;
+    }
+    if (argc > 2 && (juce::String (argv[1]) == "--snapshot-alternativas" || juce::String (argv[1]) == "--snapshot-caracter" || juce::String (argv[1]) == "--snapshot-mapa"))
+    {
+        // Las ventanas nuevas y el mapa con ocho segundos de canción: <png> [live]
+        const auto what = juce::String (argv[1]).fromLastOccurrenceOf ("-", false, false);
+        const auto song = tuneSong();
+        FakeHead head;
+        head.song = true;
+        const bool live = argc > 3 || what == "mapa";
+        auto p = live ? make (0b1111) : makeTrack (head);
+        allModes (*p, vc::VoiceMode::Diatonic);
+        set (*p, "chords", (float) (int) vc::ChordSource::Written);
+        p->harmony.setText ("C | Am | F | G7");
+        set (*p, "arrange", 2.0f);
+        p->setPlayHead (&head);
+        if (! live)
+        {
+            p->track.arm();
+            playWith (*p, head, song, {});
+            p->updateHarmony();
+            p->track.waitUntilReady (30000);
+        }
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+        auto& window = dynamic_cast<VocalChiefWindow&> (*ed).content();
+        if (what == "alternativas")
+        {
+            if (live) { p->setLiveAlternative (9 * 9 + 2, 1); run (*p, steady (0.4, hz (64)), { block }); }
+            window.showOptions (true);
+            if (! live)
+            {
+                window.optionsPanel().select (1);
+                window.optionsPanel().choose (1);
+                p->track.waitUntilReady (30000);
+                p->track.setFavourite (0, std::make_shared<vc::TrackMode::Favourite> (vc::TrackMode::Favourite { 1, 0, vc::TrackMode::picksOf (*p->track.notes()) }));
+            }
+        }
+        if (what == "caracter") { window.showCharacter (true); window.characterPanel().choose (1); }
+        if (what == "mapa")
+        {
+            // En tiempo real, para que el mapa se llene como en el DAW.
+            head.playing = true;
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            for (int pos = 0; pos < (int) (8.5 * sr) && pos + 480 <= (int) song.size(); pos += 480)
+            {
+                head.sample = pos;
+                juce::AudioBuffer<float> b (channelsFor (*p), 480);
+                b.clear();
+                b.copyFrom (0, 0, song.data() + pos, 480);
+                juce::MidiBuffer m;
+                p->processBlock (b, m);
+                while (juce::Time::getMillisecondCounterHiRes() - start < 1000.0 * pos / sr) juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
+            }
+        }
+        if (what != "mapa") juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+        juce::File out (juce::String::fromUTF8 (argv[2]));
+        out.deleteFile();
+        juce::FileOutputStream os (out);
+        juce::PNGImageFormat().writeImageToStream (img, os);
+        ed.reset();
+        p->setPlayHead (nullptr);
         return 0;
     }
     if (argc > 2 && juce::String (argv[1]) == "--snapshot-acordes")
@@ -2998,17 +3122,18 @@ int main (int argc, char** argv)
         p->setPlayHead (nullptr);
         return 0;
     }
+    std::setvbuf (stdout, nullptr, _IONBF, 0); // si algo se cae, que se vea dónde
     std::printf ("VcHostTests: modos LIVE y Pista\n\n");
     // Sin argumentos, todas. Con --part 0, 1 o 2 se reparten en tres procesos; la 2 mide tiempos y va mejor sola.
     const int part = argc > 2 && juce::String (argv[1]) == "--part" ? juce::String (argv[2]).getIntValue() : -1;
     const std::vector<std::vector<void (*)()>> parts {
         { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems, testClicks, testBypass,
-          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks, testOptionsLive, testCharacter, testPresets },
+          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks, testOptionsLive, testCharacter, testPresets, testCharacterTrack },
         { testOptionsTrack, testArrangeTrack, testHarmonyTrack, testTrackMode, testTrackPlugin, testTrackState, testNoteEditing, testNoteTiming },
         { testTrackFile, testCpu } };
     for (int i = 0; i < (int) parts.size(); ++i)
         if (part < 0 || part == i)
-            for (auto* test : parts[(size_t) i]) test();
+            for (size_t k = argc > 3 && part == i ? (size_t) juce::String (argv[3]).getIntValue() : 0; k < parts[(size_t) i].size(); ++k) parts[(size_t) i][k](); // «--part 0 21»: desde la 21
     std::printf ("\n%d correctas, %d fallos\n", passes, failures);
     return failures == 0 ? 0 : 1;
 }

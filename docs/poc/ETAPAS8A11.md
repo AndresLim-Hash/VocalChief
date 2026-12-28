@@ -1,0 +1,41 @@
+# Etapas 8 a 11: alternativas, carácter, interfaz y mezcla (0.13.0, 28-12-2026)
+
+El usuario pidió escribir seguidas las etapas que quedaban y dejar para el final la compilación y las pruebas. Decisiones: D-087 a D-093.
+
+## Qué hay
+- **Alternativas** (`Arranger::propose`, `TrackMode::options`, `LiveHarmonizer::setAlternative`, `OptionsPanel`): RF-ALT-01 a 07.
+- **Carácter** (`LiveEngine::setCharacter`, `Settings::character`, `CharacterPanel`): RF-VOC-04.
+- **Interfaz** (`VoiceMap`, `Presets`, `VocalChiefWindow`): RF-UI-01, 03 y 05.
+- **Mezcla:** mute, solo y nivel general; «instancia por voz» con S (RF-OUT-04).
+
+## Medidas
+| Qué | Resultado |
+|---|---|
+| Sonido con todo lo nuevo a cero, frente a la 0.12.1 (3 voces reales; LIVE, Pista y Pista retocada) | idéntico bit a bit |
+| Las cuatro alternativas de cada acorde | distintas entre sí en 3 semitonos o más, y repetibles |
+| Calcular las de un acorde | 2,7 ms (3,6 ms con el PC cargado) |
+| Guardar y reabrir con tres acordes fijados | mismas notas y mismo nivel |
+| Timbre a −4, 0 y +4 semitonos (LIVE) | centro del espectro en el armónico 4,5, 5,5 y 6,8; la nota no se mueve más de 0,1 semitonos |
+| Vibrato propio al 100 % (LIVE) | 0,9 semitonos de lado a lado, sin moverse al empezar la nota |
+| Timbre a −4, 0 y +4 semitonos (Pista) | armónico 4,2, 5,8 y 6,9; misma nota y mismo nivel |
+| Vibrato propio al 100 % (Pista) | 0,9 semitonos; al reabrir el proyecto suena igual |
+| Banco musical de la PoC-6, frente a la 0.12.1 | mismos resultados musicales; el arreglo gasta los mismos ciclos de CPU, dentro del ruido |
+| Cuatro instancias con una voz en solo cada una | suman exactamente lo mismo que una |
+| Reservas de memoria en `processBlock` | 0 en 2.000 bloques |
+| CPU con 4 voces en LIVE | 1,9 a 3,4 % de un núcleo; hasta 7,5 % con el PC cargado |
+| Canción de 4 min en Pista | lista en 22,5 a 32,8 s; retocar una nota, 0,24 a 0,26 s |
+
+Salvo la primera fila, son tonos y melodías sintéticas. **Nadie ha escuchado todavía el timbre ni el vibrato nuevos.** Con el PC al 100 % por otros programas, la canción de 4 minutos llegó a 76 s, y la versión anterior, medida a la vez, a 74 s. En esas condiciones, dos límites de tiempo del banco fallan igual en las dos versiones: 200 acordes con todas sus alternativas (KI-019) y el pico de una decisión en LIVE.
+
+## Fallos encontrados al probar
+- La visita guiada tapaba las alternativas que explicaba. Corregido.
+- El contador de reservas de las pruebas sumaba las de otros hilos y daba un falso aviso. Ahora cuenta por hilo.
+
+## Instalador
+Probado en una carpeta aislada, sobre la 0.11.1: 10 de 10 comprobaciones.
+
+## Sin hacer
+- Confianza de cada nota en el editor (RF-UI-02), consonantes por voz (RF-VOC-06), archivo de referencia en el Standalone (RF-HOST-06) y avanzar los acordes a mano sin transporte (RF-PRG-05).
+- Comparar 2–3 distribuciones de ventana (D-091).
+- Auditoría: sesión de 2 horas, ASan, RTSan y pluginval.
+- Ableton Live con la 0.13.0, otros DAW y macOS.

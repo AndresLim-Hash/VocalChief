@@ -19,7 +19,7 @@ public:
     int selected() const noexcept { return shown; }
     int lit() const noexcept { return on; } // la letra que suena; -1: ninguna de las que se ven
     juce::Rectangle<int> songArea() const { return song; }
-    juce::Rectangle<int> cardsArea() const { return card (0).getUnion (card (3)); }
+    juce::Rectangle<int> cardsArea() const { return card (0).getUnion (card (1)); } // la visita necesita sitio al lado
     juce::Rectangle<int> toolsArea() const { return againButton.getBounds().getUnion (freeAllButton.getBounds()); }
     juce::Rectangle<int> favouritesArea() const { return favourites.front().getBounds().getUnion (favourites.back().getBounds()); }
 

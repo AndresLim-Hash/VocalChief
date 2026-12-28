@@ -26,8 +26,8 @@
 <li>Apaga las voces que no quieras y ajusta el nivel y el pan de las demás.</li>
 </ol>
 <figure class="anotada"><img src="capturas/live.png" alt="La ventana en modo LIVE">
-<!--MARCAS modo:1:i voz:2:200,14 conexiones:3:200,14 h1modo:4:i h1intervalo:5:i h1nivel:6:i live:7:152,11 acordes:8:148,11 tonalidad:9:i tesitura:10:i salida:11:i sonido:12:-12,12 ayuda:13:14,37-->
-<figcaption>1 Modo · 2 Lo que oye de tu voz · 3 Lo que llega del DAW · 4 Modo de cada voz · 5 Su intervalo · 6 Nivel y pan · 7 Seguir la tonalidad de Live · 8 Acordes · 9 Tonalidad · 10 Tesitura · 11 Salida · 12 Cómo suenan · 13 Ayuda</figcaption></figure>
+<!--MARCAS modo:1:i voz:2:200,14 conexiones:3:i h1modo:4:i h1intervalo:5:i h1nivel:6:i live:7:152,11 acordes:8:148,11 tonalidad:9:i tesitura:10:i salida:11:i sonido:12:-12,12 ayuda:13:14,37-->
+<figcaption>1 Modo · 2 Lo que oye de tu voz · 3 Lo que llega del DAW · 4 Modo de cada voz · 5 Su intervalo, o el estilo · 6 Nivel y pan · 7 Seguir la tonalidad de Live · 8 Acordes · 9 Tonalidad · 10 Tesitura · 11 Salida · 12 Cómo suenan · 13 Ayuda</figcaption></figure>
 
 <h2 class="cap" id="voces"><span class="n">2</span>Las cuatro voces</h2>
 <table><thead><tr><th>Modo</th><th>Qué canta la voz</th></tr></thead><tbody>
@@ -44,14 +44,21 @@
 <h3>Cómo suenan</h3>
 <table><tbody>
 <tr><td class="m">Nivel lead</td><td>Tu voz. No cambia las armonías</td></tr>
+<tr><td class="m">Armonías</td><td>Las cuatro armonías a la vez</td></tr>
+<tr><td class="m">M y S</td><td>M calla una armonía. S deja sonar solo esa y las demás que tengan la S; tu voz sigue sonando</td></tr>
 <tr><td class="m">Puerta</td><td>Por debajo de ese nivel no hay armonías. Súbela si se cuela ruido u otro cantante</td></tr>
 <tr><td class="m">Consonantes</td><td>Cuánto se oyen las consonantes y el aire en las armonías</td></tr>
 <tr><td class="m">Glide</td><td>Lo que tardan en pasar de una nota a otra</td></tr>
 <tr><td class="m">Natural</td><td>Afinación y timbre propios en cada voz. Actúa con dos o más encendidas</td></tr>
 <tr><td class="m">Alinear lead</td><td>Retrasa tu voz unas milésimas para que suene a la vez que las armonías. Añade latencia; apagado, es 0</td></tr>
 </tbody></table>
+<h3>Voces distintas: Carácter</h3>
+<p><span class="ctl">Carácter</span> da a cada armonía su <strong>timbre</strong>, más grande o más pequeño sin cambiar la nota, y su <strong>vibrato</strong>, que entra en las notas largas. Empieza por <span class="ctl">Coro</span>, <span class="ctl">Doble</span> o <span class="ctl">Contraste</span> y ajusta desde ahí.</p>
+<h3>Presets</h3>
+<p>Voces ya preparadas y las que guardes tú, con <span class="ctl">Guardar como...</span>. No cambian la tonalidad ni los acordes de la canción.</p>
 <h3>Cada armonía en su pista</h3>
 <p>Con <span class="ctl">Salida</span> en <span class="ctl">STEMS</span>, cada voz tiene su propia salida. En Ableton Live, crea una pista de audio y en <strong>Audio From</strong> elige la pista de VocalChief y debajo H1, H2, H3 o H4. Las que no recoja ninguna pista siguen sonando por la principal.</p>
+<p>Si tu DAW no admite varias salidas, pon VocalChief en cuatro copias de la pista con los mismos ajustes y enciende la <span class="ctl">S</span> de una voz distinta en cada una.</p>
 
 <h2 class="cap" id="masterlink"><span class="n">3</span>Con Ableton Live: MASTER LINK</h2>
 <p class="entradilla">MASTER LINK es un dispositivo de Max for Live que le cuenta a VocalChief la tonalidad y los acordes de tu proyecto.</p>
@@ -120,13 +127,33 @@
 <tr><td class="m">Volver atrás</td><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> con el editor abierto. El deshacer del DAW no ve estos cambios</td></tr>
 </tbody></table>
 
-<h2 class="cap" id="ayuda"><span class="n">7</span>Si algo no va</h2>
+<h2 class="cap" id="alternativas"><span class="n">7</span>Elegir entre cuatro soluciones</h2>
+<p class="entradilla">Con un estilo en <span class="ctl">Reparto</span>, <span class="ctl">Alternativas A-D</span> da cuatro formas de cantar cada acorde.</p>
+<figure class="media"><img src="capturas/alternativas.png" alt="La ventana de alternativas"><figcaption>En azul y con su letra, el acorde que ya está fijado.</figcaption></figure>
+<table><tbody>
+<tr><td class="m">A · Segura</td><td>Notas del acorde, juntas y con poco movimiento</td></tr>
+<tr><td class="m">B · Color</td><td>Añade séptimas o novenas</td></tr>
+<tr><td class="m">C · Abierta</td><td>Voces más separadas y otra inversión</td></tr>
+<tr><td class="m">D · Independiente</td><td>Cada voz se mueve a su aire y puede saltar</td></tr>
+</tbody></table>
+<h3>En Pista, acorde a acorde</h3>
+<ol class="pasos">
+<li>Pulsa un acorde de arriba y después una letra, sin parar la canción. <span class="res">Queda fijada y lo demás se ajusta alrededor.</span></li>
+<li>¿No te convence ninguna? <span class="ctl">Otras propuestas</span> busca cuatro más.</li>
+<li><span class="ctl">Repetir</span> lleva tu elección a los demás acordes iguales que sigan libres. <span class="ctl">Soltar</span> devuelve el acorde al estilo.</li>
+<li>En <span class="tab">FAVORITAS</span> guardas el estilo y todas tus elecciones, para comparar versiones enteras.</li>
+</ol>
+<p>Lo que fijas no cambia aunque cambies de estilo. Si cambias el acorde, la elección espera y vuelve con él. Las notas puestas a mano en <span class="ctl">Editar notas</span> mandan sobre todo lo demás.</p>
+<h3>En LIVE, por tipo de acorde</h3>
+<p>La letra que pulses vale para cada vez que suene ese acorde: por ejemplo, siempre que suene Am.</p>
+
+<h2 class="cap" id="ayuda"><span class="n">8</span>Si algo no va</h2>
 <table><thead><tr><th>Qué pasa</th><th>Qué mirar</th></tr></thead><tbody>
 <tr><td class="m">No hay armonías</td><td>Que en <span class="tab">VOZ PRINCIPAL</span> salga una nota. Si pone Silencio, baja la <span class="ctl">Puerta</span> o sube la entrada</td></tr>
 <tr><td class="m">Cantan notas que no son</td><td>La tonalidad. Si la nota de tu voz también sale mal, la pista lleva algo más que la voz</td></tr>
 <tr><td class="m">En Pista no suena nada</td><td>Que ponga Lista, y que la canción pase por donde se capturó la voz</td></tr>
 <tr><td class="m">La pista ya no coincide</td><td>Has movido o cambiado la voz: vuelve a capturar</td></tr>
-<tr><td class="m">Una voz en MIDI calla</td><td>Que en <span class="tab">CONEXIONES</span> lleguen notas. En modo Pista, reproduce la canción una vez</td></tr>
+<tr><td class="m">Una voz en MIDI calla</td><td>Que abajo a la derecha, en <strong>MIDI</strong>, salga la nota. En modo Pista, reproduce la canción una vez</td></tr>
 <tr><td class="m">Cambio la tesitura y no pasa nada</td><td>Se aplica al parar la canción</td></tr>
 <tr><td class="m">MASTER LINK no sale en Live</td><td>Hace falta Max for Live. Si lo tienes, arrástralo a una pista MIDI desde la carpeta <strong>MASTER LINK</strong>, donde está instalado VocalChief</td></tr>
 <tr><td class="m">No aparece en el DAW</td><td>Vuelve a escanear los plugins. Está en Blackpanda, entre los efectos de audio</td></tr>

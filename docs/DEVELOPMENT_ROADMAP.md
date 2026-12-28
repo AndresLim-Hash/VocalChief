@@ -32,10 +32,10 @@ Cada PoC es un target independiente en `poc/`, en una rama `experimental/poc-N`.
 1. **Etapa 5:** motor de audio y análisis. Integra PoC-9 (esqueleto), PoC-1/2 y PoC-3. Primer build funcional en VST3 y Standalone.
 2. **Etapa 6:** fuentes armónicas (MIDI, progresión, Auto con PoC-5) y HybridController. Programada en la 0.11.0 como bloque P5 del modo Pista (28-12-2026); falta la validación del usuario.
 3. **Etapa 7:** motor de armonización (PoC-6) en LIVE y STUDIO. Programada en la 0.12.0 para LIVE y Pista (28-12-2026); faltan la escucha y la validación del usuario.
-4. **Etapa 8:** alternativas, persistencia y determinismo.
-5. **Etapa 9:** calidad vocal: HQ (PoC-4), carácter, humanización y ML opcional (PoC-7/8).
-6. **Etapa 10:** interfaz: 2–3 distribuciones según `SHARED_DESIGN_SYSTEM.md` §9.
-7. **Etapa 11:** salidas e integración con DAW (matriz completa), CLAP.
+4. **Etapa 8:** alternativas, persistencia y determinismo. Programada en la 0.13.0 (28-12-2026); falta la validación del usuario.
+5. **Etapa 9:** calidad vocal: HQ (PoC-4), carácter, humanización y ML opcional (PoC-7/8). Carácter por voz en la 0.13.0; sin voces neuronales (D-073). Falta la escucha.
+6. **Etapa 10:** interfaz: 2–3 distribuciones según `SHARED_DESIGN_SYSTEM.md` §9. En la 0.13.0 se ha hecho una sola distribución (D-091): falta que el usuario la valide.
+7. **Etapa 11:** salidas e integración con DAW (matriz completa), CLAP. Mezcla, solo por voz y avisos en la 0.13.0. Solo se ha probado Ableton Live, y con la 0.12.1.
 8. **Etapa 12:** auditoría (CPU, estabilidad de 2 h, ASan, RTSan si D-042 = A).
 9. **Etapa 13:** builds internos para Windows y, después, macOS (D-009).
 

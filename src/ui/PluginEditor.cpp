@@ -394,6 +394,7 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         if (i < 4) g.drawText (left[i], 32, 440 + i * 29, 78, 24, juce::Justification::centredLeft);
         g.drawText (right[i], 299, 440 + i * 29, 86, 24, juce::Justification::centredLeft);
     }
+    g.drawText (u8 ("Armonías"), 580, 527, 76, 24, juce::Justification::centredLeft);
     g.drawText ("Reparto", 580, 440, 76, 24, juce::Justification::centredLeft);
     if (processor.arrangeStyle() >= 0) g.drawText ("Altura", 580, 469, 76, 24, juce::Justification::centredLeft);
     if (! key.box.isVisible())

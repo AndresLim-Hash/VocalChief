@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.13.0] 28-12-2026: alternativas, carácter, mapa de voces y presets (Etapas 8 a 11, D-087 a D-093)
+- **Alternativas A–D.** En Pista, cuatro soluciones por acorde: la elegida queda fijada nota a nota, se puede deshacer, pedir otras, repetir en los acordes iguales y guardar hasta cuatro versiones favoritas. En LIVE, una letra por tipo de acorde. Se guardan con el proyecto.
+- **Carácter:** timbre y vibrato propios de cada armonía, en LIVE y en Pista, sin añadir latencia.
+- **Mezcla:** M y S en cada armonía, y un nivel para las cuatro.
+- **Presets:** nueve de fábrica y los del usuario, en `%APPDATA%/Blackpanda/VocalChief/Presets`. No cambian tonalidad ni acordes.
+- **Ventana:** mapa de voces con los últimos 8 s, y tamaño del 75 al 250 %. Visita guiada, ayudas y guía ampliadas.
+- Corregido: «Re dórica» de Live se veía como «Re escala de Live» al reabrir el proyecto.
+- Con los controles nuevos a cero, el sonido es idéntico bit a bit al de la 0.12.1 (3 voces reales; LIVE, Pista y Pista con retoques).
+- VcHostTests: 278 comprobaciones. Detalle en `docs/poc/ETAPAS8A11.md`. Sin instalar ni probar en Ableton.
+
 ## [0.12.1] 28-12-2026: une la 0.12.0 y la 0.11.1
 - Lleva el reparto de voces y la afinación del proyecto de Live. Las dos versiones salieron en paralelo de la 0.11.0.
 - VcHostTests: 248 comprobaciones. Instalada y probada en Ableton Live 12.4.5 el 28-12-2026, en LIVE y en Pista (`docs/poc/ETAPA7_REPARTO.md`).

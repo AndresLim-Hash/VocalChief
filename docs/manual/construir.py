@@ -1,6 +1,6 @@
 """Construye la guía en PDF:  python docs/manual/construir.py [--revisar <carpeta absoluta>]
 
-Fuentes: guia.html, estilo.css y capturas/ (VcHostTests --snapshot, --snapshot-pista, --snapshot-notas y --snapshot-acordes).
+Fuentes: guia.html, estilo.css y capturas/ (VcHostTests --snapshot, --snapshot-pista, --snapshot-notas, --snapshot-acordes, --snapshot-mapa y --snapshot-alternativas).
 Las marcas numeradas (<!--MARCAS id:n ...-->) se colocan sobre su control con el mapa de abajo: src/ui/PluginEditor.cpp, resized().
 Necesita Google Chrome y PyMuPDF. Mismo método que las de WAVIDI. El PDF va dentro del plugin: lo abre el botón ?."""
 import html, re, subprocess, sys
@@ -12,7 +12,7 @@ AQUI = Path(__file__).resolve().parent
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 VERSION = re.search(r"project\(VocalChief VERSION ([\d.]+)", (AQUI / "../../CMakeLists.txt").read_text(encoding="utf-8")).group(1)
 W, H, MM = 900, 600, 72 / 25.4
-MAPA = {"modo": [300, 18, 146, 26], "ayuda": [852, 18, 28, 26], "voz": [20, 66, 426, 140], "conexiones": [454, 66, 426, 140], "notas": [454, 18, 110, 26],
+MAPA = {"modo": [300, 18, 146, 26], "ayuda": [852, 18, 28, 26], "voz": [20, 66, 426, 140], "conexiones": [576, 550, 292, 34], "notas": [454, 18, 110, 26],
         "h1": [20, 218, 209, 178], "h1modo": [30, 274, 189, 24], "h1intervalo": [30, 303, 189, 24], "h1nivel": [30, 332, 189, 24],
         "tonalidad": [27, 440, 243, 24], "live": [106, 414, 290, 22], "acordes": [400, 414, 160, 22], "tesitura": [27, 469, 243, 24], "midi": [27, 498, 243, 24],
         "salida": [27, 527, 243, 24], "sonido": [299, 440, 251, 140], "capturar": [34, 174, 130, 24], "original": [28, 556, 250, 24]}
