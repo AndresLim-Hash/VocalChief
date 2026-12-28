@@ -97,6 +97,10 @@ public:
         (pentatónicas, blues...) pasan a la mayor o a la menor natural, según su tercera. `mask`: relativa a la tónica. */
     static vc::harmony::Scale scaleFromLive (int root, int mask) noexcept;
 
+    //== Reparto (Etapa 7): las voces en Diatónico se reparten el acorde con un estilo. -1: cada una sigue su intervalo.
+    int arrangeStyle() const noexcept { return juce::jlimit (0, (int) vc::harmony::StyleId::Count, juce::roundToInt (arrangeParam->load())) - 1; }
+    vc::harmony::Height arrangeHeight() const noexcept { return (vc::harmony::Height) juce::jlimit (0, 2, juce::roundToInt (heightParam->load())); }
+
     //== Acordes (Etapa 6): las voces diatónicas eligen con ellos la especie de su intervalo.
     vc::ChordSource chordSource() const noexcept { return (vc::ChordSource) juce::jlimit (0, 5, juce::roundToInt (chordsParam->load())); }
     juce::String chordName() const;                      // el que manda ahora; vacío si no hay
@@ -165,7 +169,8 @@ private:
     std::atomic<float>*modeParam = nullptr, *trackLeadParam = nullptr, *hardnessParam = nullptr, *variationParam = nullptr;
     std::atomic<float>*outputModeParam = nullptr, *midiModeParam = nullptr, *registerParam = nullptr, *alignParam = nullptr,
         *leadLevelParam = nullptr, *gateParam = nullptr, *consonantsParam = nullptr, *naturalParam = nullptr, *glideParam = nullptr, *keyParam = nullptr,
-        *scaleParam = nullptr, *keyFromLiveParam = nullptr, *chordsParam = nullptr, *latchParam = nullptr;
+        *scaleParam = nullptr, *keyFromLiveParam = nullptr, *chordsParam = nullptr, *latchParam = nullptr,
+        *arrangeParam = nullptr, *heightParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalChiefProcessor)
 };

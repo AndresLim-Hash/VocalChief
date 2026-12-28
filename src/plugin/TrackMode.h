@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../core/engine/LiveEngine.h"
+#include "../core/harmony/Arranger.h"
 #include "../core/harmony/SongHarmony.h"
 #include "../core/track/TrackRetuner.h"
 
@@ -22,6 +23,20 @@ public:
     static constexpr int numVoices = LiveEngine::numVoices;
     static constexpr double maxSeconds = 600.0;
 
+    /** Reparto calculado para una lista de notas: lo que canta cada voz en cada trozo de nota. */
+    struct Arranged
+    {
+        struct Note { int first, last, midi; bool operator== (const Note&) const = default; };
+        struct Event { int first, last; harmony::Voicing v; }; // tramas de la voz cantada, ambas incluidas
+        int style = -1, count = 0;
+        harmony::Height height = harmony::Height::Style;
+        harmony::Scale scale;
+        std::shared_ptr<const harmony::SongHarmony> harmony;
+        double start = 0.0;
+        std::vector<Note> notes;   // de qué salió: si nada de esto cambia, vale el mismo
+        std::vector<Event> events; // en orden
+    };
+
     struct Settings
     {
         bool enabled = false;
@@ -30,6 +45,9 @@ public:
         std::array<VoiceSetup, (size_t) numVoices> voices {};
         std::shared_ptr<const harmony::SongHarmony> harmony; // acordes y melodías, en segundos de la canción; nullptr: solo la escala
         double start = 0.0;                                  // dónde empieza la voz en la canción (lo pone TrackMode)
+        int style = -1;                                      // reparto de las voces en Diatónico; -1: cada una, su intervalo
+        harmony::Height height = harmony::Height::Style;
+        std::shared_ptr<const Arranged> arranged;            // lo pone TrackMode; no cuenta al comparar: sale de lo demás
         bool operator== (const Settings&) const;
     };
     enum class Status { Empty, Armed, Capturing, Loading, Analysing, Rendering, Ready };
@@ -155,6 +173,7 @@ private:
     bool upToDate() const;
 
     static int proposal (const Settings&, int voice, int sung, double seconds);
+    std::shared_ptr<const Arranged> arrange (const Settings&, const Score&, const NoteList&) const; // nullptr si no hay reparto
 
     std::function<Settings()> read;
     juce::MemoryBlock removed;                         // solo el hilo de mensajes
@@ -173,6 +192,7 @@ private:
     std::shared_ptr<const Overview> view;
     std::shared_ptr<const Score> tune;
     std::shared_ptr<const NoteList> list;
+    std::shared_ptr<const Arranged> arranged;
     juce::MemoryBlock storedNotes;                     // retoques leídos de un proyecto, hasta que haya análisis
     std::vector<std::shared_ptr<const NoteList>> past, future;
     std::atomic<int> notesAsked { 0 }, notesDone { 0 };

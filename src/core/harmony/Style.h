@@ -136,6 +136,9 @@ inline Style makeStyle (StyleId id)
 enum class Alt : int { A, B, C, D, Count };
 inline char altLetter (Alt a) noexcept { return (char) ('A' + (int) a); }
 
+/** Dónde van las voces respecto a la lead: donde diga el estilo, o todas a un lado (RF-HAR-04). */
+enum class Height : int { Style, Above, Below };
+
 /** Perfil de una alternativa: los pesos del estilo modificados y los desplazamientos de registro de cada voz. */
 struct Profile
 {
@@ -143,10 +146,11 @@ struct Profile
     std::array<int, kMaxVoices> offsets {}; // ya ordenados de agudo a grave, solo las voces activas
     int nVoices = 4;
     int above = 1;
+    bool strict = false;     // todas a un lado: el número de voces por encima de la lead no es una preferencia, es obligatorio
     bool leapLimited = true; // la alternativa D puede saltar más de una 5ª (criterio 2)
 };
 
-inline Profile makeProfile (const Style& s, Alt alt, int nVoices)
+inline Profile makeProfile (const Style& s, Alt alt, int nVoices, Height height = Height::Style)
 {
     Profile p;
     p.w = s.w;
@@ -190,6 +194,18 @@ inline Profile makeProfile (const Style& s, Alt alt, int nVoices)
     for (int i = 0; i < p.nVoices; ++i)
         active[(size_t) i] = o[(size_t) i];
     std::sort (active.begin(), active.begin() + p.nVoices, [] (int a, int b) { return a > b; });
+    if (height != Height::Style)
+    {
+        // Se conserva la separación del estilo, sin alejar ninguna voz de la lead más de lo que suena natural.
+        const int top = active[0], low = active[(size_t) p.nVoices - 1], nearest = 4;
+        const float span = (float) (top - low), room = std::clamp (w.spanTarget, 9.0f, 15.0f), scale = span > room ? room / span : 1.0f;
+        for (int i = 0; i < p.nVoices; ++i)
+        {
+            auto& a = active[(size_t) i];
+            a = height == Height::Above ? nearest + (int) (scale * (float) (a - low) + 0.5f) : -nearest - (int) (scale * (float) (top - a) + 0.5f);
+        }
+        p.strict = true;
+    }
     p.offsets = active;
     p.above = 0;
     for (int i = 0; i < p.nVoices; ++i)

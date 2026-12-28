@@ -43,6 +43,7 @@ struct EventCtx
     bool ornamental = false; // nota de adorno armonizada por escala (estilos sin "hold")
     const struct Voicing* near = nullptr; // LIVE: si se da, cada voz se busca a ±nearRadius de su nota actual
     int nearRadius = 7;
+    int top = 88;            // nota más aguda permitida
 };
 
 /** Intervalo prohibido con la lead: unísono y choques de semitono (2ª menor, 9ª menor y compuestas) (RF-HAR-08). */
@@ -60,6 +61,19 @@ inline bool compatibleWithLead (const Voicing& v, int lead) noexcept
         if (x >= 0 && clashesWithLead (x, lead))
             return false;
     return true;
+}
+
+/** ¿Puede seguir sonando este voicing con otra nota de la lead? */
+inline bool canHold (const Profile& p, const Voicing& v, int lead) noexcept
+{
+    if (! compatibleWithLead (v, lead))
+        return false;
+    if (! p.strict || lead < 0)
+        return true;
+    int above = 0;
+    for (int8_t x : v.n)
+        above += x > lead;
+    return above == p.above;
 }
 
 /** Clases de altura que el voicing puede usar en este evento, con dos niveles de respaldo si el primero se queda vacío. */
@@ -92,22 +106,28 @@ template <class F>
 int enumerateVoicings (const Profile& p, const EventCtx& e, const Tessitura& t, F&& f)
 {
     const int lead = e.lead >= 0 ? e.lead : (t.lo + t.hi) / 2;
-    for (int tier = 0; tier < 3; ++tier)
+    // Último recurso (3): junto a la lead, a cualquier lado. Con voces muy graves o muy agudas no caben donde pide el estilo.
+    for (int tier = 0; tier < 4; ++tier)
     {
-        const PcMask allowed = allowedPcs (p.w, e, tier);
+        const PcMask allowed = allowedPcs (p.w, e, tier == 3 ? 1 : tier);
         std::array<std::array<int8_t, 64>, kMaxVoices> pitch {};
         std::array<int, kMaxVoices> count {};
         for (int k = 0; k < p.nVoices; ++k)
         {
             const int l0 = e.prevLead >= 0 ? std::min (lead, e.prevLead) : lead, l1 = e.prevLead >= 0 ? std::max (lead, e.prevLead) : lead;
             int lo = std::max ({ l0 + p.offsets[(size_t) k] - p.w.window, t.lo + p.offsets[(size_t) k] - 7, 33 });
-            int hi = std::min ({ l1 + p.offsets[(size_t) k] + p.w.window, t.hi + p.offsets[(size_t) k] + 7, 88 });
+            int hi = std::min ({ l1 + p.offsets[(size_t) k] + p.w.window, t.hi + p.offsets[(size_t) k] + 7, e.top });
             if (e.near != nullptr && e.near->n[(size_t) k] >= 0)
             {
                 // LIVE: la vecindad de la nota actual sustituye a la ventana alrededor de la lead (el coste de registro
                 // sigue tirando hacia la lead), dentro del rango absoluto de la voz.
                 lo = std::max ({ (int) e.near->n[(size_t) k] - e.nearRadius, t.lo + p.offsets[(size_t) k] - 7, 33 });
-                hi = std::min ({ (int) e.near->n[(size_t) k] + e.nearRadius, t.hi + p.offsets[(size_t) k] + 7, 88 });
+                hi = std::min ({ (int) e.near->n[(size_t) k] + e.nearRadius, t.hi + p.offsets[(size_t) k] + 7, e.top });
+            }
+            if (tier == 3)
+            {
+                lo = std::max (33, lead - 16);
+                hi = std::min (e.top, lead + 16);
             }
             for (int x = hi; x >= lo && count[(size_t) k] < 64; --x)
                 if (has (allowed, x) && (e.lead < 0 || ! clashesWithLead (x, e.lead)))
@@ -120,12 +140,12 @@ int enumerateVoicings (const Profile& p, const EventCtx& e, const Tessitura& t, 
             if (k == p.nVoices)
             {
                 // Poda de lo que nunca se elegiría: dos o más voces de diferencia con el número preferido sobre la lead.
-                if (e.lead >= 0)
+                if (e.lead >= 0 && tier < 3)
                 {
                     int above = 0;
                     for (int q = 0; q < p.nVoices; ++q)
                         above += v.n[(size_t) q] > e.lead;
-                    if (std::abs (above - p.above) > 1)
+                    if (std::abs (above - p.above) > (p.strict ? 0 : 1))
                         return;
                 }
                 ++found;

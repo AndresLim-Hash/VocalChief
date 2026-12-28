@@ -16,6 +16,8 @@ void VocalChiefEditor::addTooltips()
     keyFromLive.box.setTooltip (u8 ("Sigue la tonalidad y la escala de Ableton Live. Necesita MASTER LINK en una pista MIDI del proyecto: "
                                     "se instala con VocalChief, búscalo en el navegador de Live."));
     chordsButton.setTooltip (u8 ("Las voces en modo Diatónico se ajustan a los acordes: escritos, por MIDI, de Live o de oído."));
+    arrange.box.setTooltip (u8 ("Por intervalos: cada voz en Diatónico sigue el suyo. Con un estilo, se reparten entre ellas las notas del acorde: H1 es la más aguda."));
+    arrangeHeight.box.setTooltip (u8 ("Dónde van las voces del reparto: donde diga el estilo, o todas por encima o por debajo de la tuya."));
     reg.box.setTooltip (u8 ("Elige la más aguda que cubra tu voz: cuanto más aguda, antes llegan las armonías. Cambia al parar la canción."));
     midiMode.box.setTooltip (u8 ("Para las voces en modo MIDI. Un canal por altura: la nota más aguda va a la primera voz. "
                                  "Canales 1-4: cada canal lleva una voz."));
@@ -154,6 +156,9 @@ std::vector<Guide::Step> VocalChiefEditor::steps (Topic topic)
     t.push_back (step ("TONALIDAD", "La tonalidad de tu canción. Es lo primero que hay que poner: sin ella, las voces en Diatónico cantan notas que no son.", zone ({ 28, 438, 250, 28 })));
     t.push_back (keyStep);
     if (! tracking) t.push_back (chordStep);
+    t.push_back (step ("REPARTO", "Por intervalos, cada voz en Diatónico sigue el suyo. Con un estilo, las voces se reparten el acorde como en un coro, sin chocar con la tuya.",
+                       [this] { return arrange.box.getBounds().withLeft (576); },
+                       "Elige Pop y compáralo con Por intervalos.", "Con acordes acierta más: sin ellos, los deduce de la tonalidad."));
     t.push_back (tracking ? step ("SALIDA", "MIX lo saca todo por esta pista. STEMS da una salida a cada armonía, para mezclarlas por separado.", [this] { return output.box.getBounds(); })
                           : step ("TESITURA, MIDI Y SALIDA", "Tesitura: la más aguda que cubra tu voz. Salida: en MIX sale todo por esta pista; en STEMS, cada armonía tiene la suya.",
                                   [this] { return reg.box.getBounds().getUnion (output.box.getBounds()); }));

@@ -204,7 +204,7 @@ struct Worker : juce::Thread
 
 bool TrackMode::Settings::operator== (const Settings& o) const
 {
-    if (enabled != o.enabled || ! (scale == o.scale) || hardness != o.hardness || variation != o.variation || harmony != o.harmony || start != o.start)
+    if (enabled != o.enabled || ! (scale == o.scale) || hardness != o.hardness || variation != o.variation || harmony != o.harmony || start != o.start || style != o.style || height != o.height)
         return false;
     for (size_t v = 0; v < voices.size(); ++v)
         if (voices[v].mode != o.voices[v].mode || voices[v].semitones != o.voices[v].semitones || voices[v].degrees != o.voices[v].degrees)
@@ -409,6 +409,7 @@ TrackMode::Settings TrackMode::settings() const
     auto s = read();
     const juce::ScopedLock sl (inputLock);
     s.start = savedStart;
+    s.arranged = arranged;
     return s;
 }
 
@@ -438,6 +439,109 @@ int TrackMode::proposal (const Settings& s, int voice, int sung, double seconds)
     return -1;
 }
 
+namespace
+{
+/** Une los trozos iguales, y los de menos de 120 ms pasan al vecino más largo: quien canta se adelanta o se retrasa un poco al acorde. */
+template <class Length>
+void mergeShort (std::vector<TrackMode::Piece>& out, Length&& length)
+{
+    for (;;)
+    {
+        for (size_t i = 1; i < out.size();)
+            if (out[i].note == out[i - 1].note)
+            {
+                out[i - 1].last = out[i].last;
+                out.erase (out.begin() + (long) i);
+            }
+            else ++i;
+        const auto least = std::min_element (out.begin(), out.end(), [&] (const auto& a, const auto& b) { return length (a) < length (b); });
+        if (out.size() < 2 || length (*least) >= 0.12)
+            return;
+        const bool right = least == out.begin() || (least + 1 != out.end() && length (*(least + 1)) > length (*(least - 1)));
+        least->note = right ? (least + 1)->note : (least - 1)->note;
+    }
+}
+
+int arrangedVoices (const TrackMode::Settings& s)
+{
+    return (int) std::count_if (s.voices.begin(), s.voices.end(), [] (const auto& v) { return v.mode == VoiceMode::Diatonic; });
+}
+}
+
+/** Reparte las notas entre las voces en Diatónico, con toda la melodía a la vista (D-056). Hilo de trabajo. */
+std::shared_ptr<const TrackMode::Arranged> TrackMode::arrange (const Settings& s, const Score& score, const NoteList& l) const
+{
+    const int count = arrangedVoices (s);
+    if (s.style < 0 || count == 0 || l.empty())
+        return nullptr;
+    auto a = std::make_shared<Arranged>();
+    a->style = s.style;
+    a->count = count;
+    a->height = s.height;
+    a->scale = s.scale;
+    a->harmony = s.harmony;
+    a->start = s.start;
+    for (const auto& n : l) a->notes.push_back ({ n.sung.first, n.sung.last, n.sung.midi });
+    if (const auto& o = s.arranged; o != nullptr && o->style == a->style && o->count == count && o->height == a->height && o->scale == a->scale
+                                    && o->harmony == a->harmony && o->start == a->start && o->notes == a->notes)
+        return o;
+
+    const double hop = score.contour.hop;
+    const auto when = [&] (int frame) { return s.start + frame * hop; };
+    std::vector<harmony::LeadEvent> events;
+    std::vector<harmony::ChordEvent> chords;
+    harmony::Chord implied;
+    harmony::ArrangerConfig cfg;
+    cfg.tessitura = { 127, 0 };
+    for (const auto& n : a->notes)
+    {
+        std::vector<Piece> parts { { n.first, n.last, -1 } }; // aquí `note` es el índice del acorde
+        if (s.harmony != nullptr)
+        {
+            const auto& spans = s.harmony->chords;
+            const double from = when (n.first), to = when (n.last + 1);
+            std::vector<int> cuts { n.first };
+            for (auto i = std::partition_point (spans.begin(), spans.end(), [&] (const auto& c) { return c.to <= from; }); i != spans.end() && i->from < to; ++i)
+                for (double t : { i->from, i->to })
+                    if (const int f = juce::roundToInt ((t - s.start) / hop); f > n.first && f <= n.last) cuts.push_back (f);
+            std::sort (cuts.begin(), cuts.end());
+            cuts.erase (std::unique (cuts.begin(), cuts.end()), cuts.end());
+            parts.clear();
+            for (size_t i = 0; i < cuts.size(); ++i)
+            {
+                const int end = i + 1 < cuts.size() ? cuts[i + 1] - 1 : n.last;
+                const auto* c = harmony::spanAt (spans, 0.5 * (when (cuts[i]) + when (end + 1)));
+                parts.push_back ({ cuts[i], end, c != nullptr ? (int) (c - spans.data()) : -1 });
+            }
+            mergeShort (parts, [&] (const Piece& p) { return (p.last - p.first + 1) * hop; });
+        }
+        for (const auto& p : parts)
+        {
+            if (p.note < 0) implied = harmony::impliedChord (n.midi, s.scale, implied);
+            const auto& chord = p.note >= 0 ? s.harmony->chords[(size_t) p.note].chord : implied;
+            if (chords.empty() || ! (chords.back().chord == chord)) chords.push_back ({ chord, (int) events.size(), 0 });
+            ++chords.back().count;
+            events.push_back ({ when (p.first), (p.last - p.first + 1) * hop, n.midi, (int) chords.size() - 1, false });
+            a->events.push_back ({ p.first, p.last, {} });
+        }
+        cfg.tessitura.lo = std::min (cfg.tessitura.lo, n.midi);
+        cfg.tessitura.hi = std::max (cfg.tessitura.hi, n.midi);
+    }
+    cfg.style = (harmony::StyleId) s.style;
+    cfg.height = s.height;
+    cfg.nVoices = count;
+    cfg.scale = s.scale;
+    cfg.top = LiveEngine::highestNote;
+    cfg.computeOptions = false;
+    cfg.stop = &cancel;
+    harmony::Arranger arranger;
+    arranger.configure (cfg);
+    arranger.classify (events, chords);
+    const auto done = arranger.arrange (events, chords, {});
+    for (size_t i = 0; i < a->events.size(); ++i) a->events[i].v = done.path[i];
+    return a;
+}
+
 std::vector<TrackMode::Piece> TrackMode::pieces (const Settings& s, const Score& score, int voice, const EditNote& n, const std::vector<double>& map, bool automatic)
 {
     const int first = n.sung.first, last = n.sung.last, fixed = n.voice[(size_t) voice].note;
@@ -446,6 +550,22 @@ std::vector<TrackMode::Piece> TrackMode::pieces (const Settings& s, const Score&
         return { { first, last, -1 } };
     if (fixed >= 0 && ! automatic)
         return { { first, last, fixed } };
+    if (mode == VoiceMode::Diatonic && s.style >= 0 && s.arranged != nullptr && s.arranged->count == arrangedVoices (s))
+    {
+        // Su puesto entre las voces del reparto: la primera es la más aguda.
+        size_t rank = 0;
+        for (int v = 0; v < voice; ++v) rank += s.voices[(size_t) v].mode == VoiceMode::Diatonic;
+        std::vector<Piece> out;
+        const auto& events = s.arranged->events;
+        for (auto e = std::partition_point (events.begin(), events.end(), [&] (const auto& x) { return x.last < first; }); e != events.end() && e->first <= last; ++e)
+            out.push_back ({ std::max (first, e->first), std::min (last, e->last), e->v.n[rank] });
+        // Recién partida o unida, la nota puede no coincidir con el reparto: hasta que se rehaga se ve su intervalo.
+        if (! out.empty() && out.front().first == first && out.back().last == last && std::none_of (out.begin(), out.end(), [] (const auto& p) { return p.note < 0; }))
+        {
+            mergeShort (out, [] (const Piece&) { return 1.0; });
+            return out;
+        }
+    }
     // Los acordes van con la canción: en una nota movida cuenta dónde suena, no dónde se cantó.
     const double hop = score.contour.hop;
     auto when = [&] (double sung) { return s.start + (map.empty() ? sung : track::detail::outOf (map, sung)) * hop; };
@@ -472,23 +592,8 @@ std::vector<TrackMode::Piece> TrackMode::pieces (const Settings& s, const Score&
         const int end = i + 1 < cuts.size() ? cuts[i + 1] - 1 : last;
         out.push_back ({ cuts[i], end, proposal (s, voice, n.sung.midi, 0.5 * (when (cuts[i]) + when (end + 1))) });
     }
-    // Se unen los iguales, y los trozos de menos de 120 ms pasan al vecino más largo: quien canta se adelanta o se retrasa un poco al acorde.
-    auto length = [&] (const Piece& p) { return when (p.last + 1) - when (p.first); };
-    for (;;)
-    {
-        for (size_t i = 1; i < out.size();)
-            if (out[i].note == out[i - 1].note)
-            {
-                out[i - 1].last = out[i].last;
-                out.erase (out.begin() + (long) i);
-            }
-            else ++i;
-        const auto least = std::min_element (out.begin(), out.end(), [&] (const auto& a, const auto& b) { return length (a) < length (b); });
-        if (out.size() < 2 || length (*least) >= 0.12)
-            return out;
-        const bool right = least == out.begin() || (least + 1 != out.end() && length (*(least + 1)) > length (*(least - 1)));
-        least->note = right ? (least + 1)->note : (least - 1)->note;
-    }
+    mergeShort (out, [&] (const Piece& p) { return when (p.last + 1) - when (p.first); });
+    return out;
 }
 
 int TrackMode::noteFor (const Settings& s, const Score& score, int voice, const EditNote& n, const std::vector<double>& map, bool automatic)
@@ -839,6 +944,18 @@ void TrackMode::useSource (Source&& s, double at, bool isNew)
                 w->writeFromFloatArrays (ch, 1, (int) scaled.size());
             }
         }
+        // Desde aquí se trabaja con lo que se guarda: así un proyecto suena exactamente igual al volver a abrirlo.
+        {
+            juce::FlacAudioFormat flac;
+            std::unique_ptr<juce::AudioFormatReader> back (flac.createReaderFor (new juce::MemoryInputStream (audio, false), true));
+            if (back != nullptr && back->lengthInSamples == (juce::int64) source.x.size())
+            {
+                juce::AudioBuffer<float> b (1, (int) back->lengthInSamples);
+                back->read (&b, 0, b.getNumSamples(), 0, true, false);
+                b.applyGain ((float) (double) peak);
+                source.x.assign (b.getReadPointer (0), b.getReadPointer (0) + b.getNumSamples());
+            }
+        }
         auto block = std::make_shared<juce::MemoryBlock>();
         const double scale = peak;
         const auto bytes = (juce::int64) audio.getSize();
@@ -953,8 +1070,9 @@ track::VoicePlan TrackMode::planFor (const Settings& s, const NoteList& l, int v
     return p;
 }
 
-void TrackMode::renderVoices (const Settings& s)
+void TrackMode::renderVoices (const Settings& wanted)
 {
+    auto s = wanted;
     stage = (int) Status::Rendering;
     std::shared_ptr<const NoteList> now;
     std::shared_ptr<const Score> sc;
@@ -967,6 +1085,13 @@ void TrackMode::renderVoices (const Settings& s)
     }
     if (now == nullptr || sc == nullptr)
         return;
+    s.arranged = arrange (s, *sc, *now);
+    if (cancel.load())
+        return;
+    {
+        const juce::ScopedLock sl (inputLock);
+        arranged = s.arranged;
+    }
     const auto& contour = sc->contour;
     const double to = rate.load();
     const bool sameRate = std::abs (source.rate - to) < 0.5;

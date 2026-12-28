@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../analysis/NoteTracker.h"
+#include "../harmony/LiveHarmonizer.h"
 #include "../harmony/VoiceModes.h"
 #include "../voice/PsolaShifter.h"
 
@@ -65,6 +66,9 @@ public:
         shifter.reset();
         notes.reset();
         lead = -1;
+        decided = false;
+        arranged = 0;
+        implied = {};
         follow = 0.0f;
         gateGain = gateGoal = 0.0f;
         floorBlocks.fill (highestFloor); // baja a su sitio en la primera pausa
@@ -93,6 +97,17 @@ public:
     void setScale (const harmony::Scale& s) noexcept { scale = s; }
     /** Con un acorde válido, las voces diatónicas toman de él la especie de su intervalo (modo cromático de D-055). */
     void setChord (const harmony::Chord& c) noexcept { chord = c; }
+    /** Reparto (RF-HAR-01): las voces en Diatónico se reparten las notas del acorde con un estilo, en vez de seguir cada una
+        su intervalo. Sin acorde se deduce de la escala. `style` < 0: apagado. */
+    void setArrange (int style, harmony::Height height) noexcept
+    {
+        if (style == arrangeStyle && height == arrangeHeight)
+            return;
+        arrangeStyle = style;
+        arrangeHeight = height;
+        arranged = 0;
+        retarget = true;
+    }
     void setGlide (float ms) noexcept { glideMs = ms; }
     void setUnvoicedGain (float g) noexcept { unvoicedGain = g; }
     /** Melismas (KI-018): mientras la lead se mueve, la armonía recorre la escala con ella (o mantiene su nota MIDI) sin
@@ -230,6 +245,7 @@ private:
         {
             // Al empezar una frase la nota decidida tarda unos 25 ms: mientras, vale la altura redondeada.
             lead = notes.note() >= 0 ? notes.note() : (int) std::lround (69.0f + 12.0f * std::log2 (f.f0 / 440.0f));
+            decided = notes.note() >= 0;
             leadState = notes.note() >= 0 && notes.settled() ? LeadState::Note : LeadState::Transition;
             leadPitch = 69.0f + 12.0f * std::log2 (f.f0 / 440.0f);
             const bool moving = followRuns && (leadState != LeadState::Note || std::abs (leadPitch - (float) lead) > run.leave);
@@ -290,9 +306,39 @@ private:
         return a + (b - a) * u * u * (3.0f - 2.0f * u);
     }
 
+    /** Pone al día el reparto; solo calcula si cambian la nota, el acorde, la escala o las voces que participan. */
+    void arrange() noexcept
+    {
+        int n = 0;
+        for (const auto& v : voices)
+            n += v.setup.mode == VoiceMode::Diatonic;
+        if (arrangeStyle < 0 || n == 0 || lead < 0)
+            return;
+        bool again = false;
+        if (n != arranged)
+        {
+            harmonizer.prepare ((harmony::StyleId) arrangeStyle, n, { 36, highestNote }, scale, arrangeHeight, highestNote);
+            arrangedScale = scale;
+            arranged = n;
+        }
+        else if (! (arrangedScale == scale))
+        {
+            harmonizer.setScale (arrangedScale = scale);
+            again = true;
+        }
+        // Al empezar una frase la nota aún se está buscando: si las voces de antes valen, esperan a la decidida.
+        if (! decided && ! again && harmonizer.holds (lead))
+            return;
+        if (! chord.valid())
+            implied = harmony::impliedChord (lead, scale, implied);
+        harmonizer.update (chord.valid() ? chord : implied, lead, again);
+    }
+
     void updateTargets (float elapsedMs) noexcept
     {
         retarget = false;
+        arrange();
+        int rank = 0; // puesto entre las voces del reparto: H1 es la más aguda
         for (int i = 0; i < numVoices; ++i)
         {
             auto& v = voices[(size_t) i];
@@ -308,7 +354,9 @@ private:
                     break;
                 case VoiceMode::Diatonic:
                     v.on = lead >= 0;
-                    if (v.on)
+                    if (const int note = v.on && arrangeStyle >= 0 ? harmonizer.voicing().n[(size_t) rank++] : -1; note >= 0)
+                        v.target = (float) note - ((float) lead + follow * (leadPitch - (float) lead));
+                    else if (v.on)
                     {
                         v.target = (float) shiftFor (lead, v.setup.degrees);
                         if (follow > 0.0f)
@@ -340,7 +388,12 @@ private:
     PsolaShifter shifter;
     NoteTracker notes;
     harmony::Scale scale = harmony::Scale::major (0);
-    harmony::Chord chord;
+    harmony::Chord chord, implied;
+    harmony::LiveHarmonizer harmonizer;
+    harmony::Scale arrangedScale;
+    harmony::Height arrangeHeight = harmony::Height::Style;
+    int arrangeStyle = -1, arranged = 0; // `arranged`: voces con que se preparó; 0 = hay que prepararlo
+    bool decided = false;
     std::array<VoiceState, numVoices> voices {};
     std::array<float, numVoices> detune {}, slow {}, fast {};
     static constexpr float timbres[numVoices] = { 1.05f, 0.95f, 0.94f, 1.04f };

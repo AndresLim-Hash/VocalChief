@@ -11,11 +11,12 @@ namespace vc::harmony
 class LiveHarmonizer
 {
 public:
-    void prepare (StyleId s, int nVoices, Tessitura t, Scale sc)
+    void prepare (StyleId s, int nVoices, Tessitura t, Scale sc, Height height = Height::Style, int topNote = 88)
     {
         style = makeStyle (s);
         for (int a = 0; a < 4; ++a)
-            profiles[(size_t) a] = makeProfile (style, (Alt) a, nVoices);
+            profiles[(size_t) a] = makeProfile (style, (Alt) a, nVoices, height);
+        top = topNote;
         tess = t;
         scale = sc;
         altByChord.fill ((int8_t) -1);
@@ -62,6 +63,17 @@ public:
         return decide (midi, false);
     }
 
+    /** Las dos cosas a la vez: una sola decisión aunque cambien juntas. `again`: decide aunque nada haya cambiado. */
+    bool update (const Chord& c, int midi, bool again = false) noexcept
+    {
+        const bool changed = ! (c == chord);
+        if (midi < 0 || (! changed && ! again && midi == currentLead))
+            return false;
+        chord = c;
+        return decide (midi, changed || again);
+    }
+    bool holds (int lead) const noexcept { return ! current.empty() && canHold (profiles[(size_t) activeAlternative()], current, lead); }
+
     const Voicing& voicing() const noexcept { return current; }
     int candidatesEvaluated() const noexcept { return lastEvaluated; }
     Alt activeAlternative() const noexcept
@@ -83,12 +95,13 @@ private:
         e.scale = scale;
         e.lead = lead;
         e.prevLead = prevLead;
+        e.top = top;
         const PcMask written = (PcMask) (chord.tones() | chord.writtenTensions());
         const bool foreign = chord.valid() && ! has (written, lead);
         // Nota ajena al acorde sin cambio de acorde: en estilos "pad" las voces se quedan si no chocan (RF-HAR-07).
         if (! chordChanged && foreign && ! current.empty())
         {
-            if (style.ornamentHold && compatibleWithLead (current, lead))
+            if (style.ornamentHold && canHold (p, current, lead))
             {
                 lastEvaluated = 0;
                 return false;
@@ -130,7 +143,7 @@ private:
     Chord chord;
     Voicing current;
     int currentLead = -1;
-    int lastEvaluated = 0;
+    int lastEvaluated = 0, top = 88;
     Alt defaultAlt = Alt::A;
     std::array<int8_t, 12 * 9> altByChord {};
 };

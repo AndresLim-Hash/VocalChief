@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <new>
 #include <random>
+#include <set>
 #include <vector>
 
 // --- Contador de reservas de memoria (solo se arma alrededor de processBlock).
@@ -1758,6 +1759,304 @@ void testCpu()
     p->setPlayHead (nullptr);
 }
 
+/** Melodía de ocho compases a 120, con notas de paso, para «C | Am | F | G7». */
+const std::vector<int>& tuneNotes()
+{
+    static const std::vector<int> n { 60, 62, 64, 67, 69, 67, 64, 60, 65, 69, 72, 69, 67, 71, 74, 71, 72, 72, 67, 64, 60, 64, 69, 71, 72, 69, 65, 64, 62, 59, 62, 67 };
+    return n;
+}
+std::vector<float> tuneSong()
+{
+    return voice (16.0, [] (double s) { return hz (tuneNotes()[std::min ((size_t) (s * 2.0), tuneNotes().size() - 1)]); });
+}
+
+/** Fallos de un reparto: cruces, choques con la voz, voces en el lado equivocado o notas ajenas al acorde y a la escala. */
+juce::String wrongWith (const std::vector<int>& notes, int lead, int height)
+{
+    juce::String bad;
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        const int d = std::abs (notes[i] - lead);
+        if (notes[i] < 0) bad << "calla ";
+        if (i > 0 && notes[i] >= notes[i - 1]) bad << "cruce ";
+        if (d == 0 || d % 12 == 1) bad << "choque ";
+        if ((height == 1 && notes[i] < lead) || (height == 2 && notes[i] > lead)) bad << "lado ";
+        if (! vc::harmony::Scale::major (0).contains (notes[i])) bad << "fuera ";
+    }
+    return bad;
+}
+
+/** El motor de reparto en todas las tesituras: siempre hay algo que cantar y nada se rompe. */
+void testArrangeLimits()
+{
+    using namespace vc::harmony;
+    const auto scale = Scale::major (0);
+    const auto tri = chordFrom (0, 0, bit (0) | bit (4) | bit (7)), seventh = chordFrom (7, 7, bit (7) | bit (11) | bit (2) | bit (5));
+    int silent = 0, wrong = 0, total = 0, silentTrack = 0;
+    for (int style = 0; style < (int) StyleId::Count; ++style)
+        for (int height = 0; height < 3; ++height)
+            for (int n = 1; n <= 4; ++n)
+            {
+                LiveHarmonizer h;
+                h.prepare ((StyleId) style, n, { 36, 84 }, scale, (Height) height, 84);
+                std::vector<LeadEvent> ev;
+                std::vector<ChordEvent> chords;
+                for (int k = 0; k < 53; ++k) // de Do2 a Mi6, a saltos
+                {
+                    const int lead = 36 + (k * 23) % 53;
+                    const auto& c = k % 2 ? tri : seventh;
+                    h.update (c, lead);
+                    const auto v = h.voicing();
+                    ++total;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        silent += v.n[(size_t) i] < 0;
+                        wrong += clashesWithLead (v.n[(size_t) i], lead) || v.n[(size_t) i] > 84 || (i > 0 && v.n[(size_t) i] >= v.n[(size_t) i - 1]);
+                    }
+                    ev.push_back ({ k * 0.5, 0.5, lead, k, false });
+                    chords.push_back ({ c, k, 1 });
+                }
+                Arranger a;
+                ArrangerConfig cfg;
+                cfg.style = (StyleId) style;
+                cfg.height = (Height) height;
+                cfg.nVoices = n;
+                cfg.scale = scale;
+                cfg.tessitura = { 36, 88 };
+                cfg.top = 84;
+                cfg.computeOptions = false;
+                a.configure (cfg);
+                a.classify (ev, chords);
+                const auto path = a.arrange (ev, chords, {}).path;
+                for (size_t k = 0; k < path.size(); ++k)
+                    for (int i = 0; i < n; ++i)
+                    {
+                        silentTrack += path[k].n[(size_t) i] < 0;
+                        wrong += path[k].n[(size_t) i] >= 0 && clashesWithLead (path[k].n[(size_t) i], ev[k].lead);
+                    }
+            }
+    check (silent == 0 && silentTrack == 0 && wrong == 0, "Reparto en los extremos: "_u + juce::String (total) + " notas de Do2 a Mi6 con saltos, voces calladas "_u + juce::String (silent) + "/" + juce::String (silentTrack) + ", errores " + juce::String (wrong));
+
+    // Un tope imposible no debe romper nada: sin candidatos en medio de la melodía.
+    Arranger a;
+    ArrangerConfig cfg;
+    cfg.nVoices = 4;
+    cfg.scale = scale;
+    cfg.top = 40;
+    cfg.tessitura = { 36, 88 };
+    cfg.computeOptions = false;
+    a.configure (cfg);
+    std::vector<LeadEvent> ev { { 0, 1, 40, 0, false }, { 1, 1, 90, 0, false }, { 2, 1, 90, 0, false }, { 3, 1, 38, 0, false } };
+    a.arrange (ev, { { tri, 0, 4 } }, {});
+    check (true, "Reparto en los extremos: sin ninguna salida posible, el cálculo termina"_u);
+}
+
+/** Reparto por estilos en LIVE. */
+void testArrangeLive()
+{
+    const auto song = tuneSong();
+    FakeHead head;
+    head.song = true;
+    std::vector<double> fastest; // de cada bloque, en varias pasadas: así no cuenta lo que hagan otros programas
+    static const char* heights[] = { "estilo", "encima", "debajo" };
+    for (int height = 0; height < 3; ++height)
+    {
+        juce::String bad;
+        int looked = 0, thirds = 0;
+        std::set<juce::String> different;
+        for (int style = 1; style <= 8; ++style)
+        {
+            auto p = make (0);
+            p->setPlayHead (&head);
+            set (*p, "chords", (float) (int) vc::ChordSource::Written);
+            p->harmony.setText ("C | Am | F | G7");
+            set (*p, "arrange", (float) style);
+            set (*p, "arrangeHeight", (float) height);
+            juce::AudioBuffer<float> b (channelsFor (*p), block);
+            juce::MidiBuffer none;
+            juce::String line;
+            head.playing = true;
+            for (int pos = 0, same = 0, before = -1, passes = 0; pos + block <= (int) song.size(); pos += block)
+            {
+                b.clear();
+                b.copyFrom (0, 0, song.data() + pos, block);
+                head.sample = pos;
+                const auto t0 = std::chrono::steady_clock::now();
+                p->processBlock (b, none);
+                if (height == 0 && style == 6) // Open: el que más combinaciones prueba
+                {
+                    const size_t at = (size_t) (pos / block);
+                    const double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+                    if (at < fastest.size()) fastest[at] = std::min (fastest[at], ms);
+                    else                     fastest.push_back (ms);
+                    if (pos + 2 * block > (int) song.size() && passes++ < 4) { pos = -block; p->reset(); p->prepareToPlay (sr, block); continue; }
+                }
+                const int lead = p->telemetry.leadNote.load();
+                same = lead == before && p->telemetry.leadState.load() == (int) vc::LeadState::Note ? same + 1 : 0;
+                before = lead;
+                if (same != 30) continue; // 160 ms de nota estable
+                std::vector<int> notes;
+                for (int v = 0; v < 4; ++v) notes.push_back (p->telemetry.voiceNote[v].load());
+                if (const auto w = wrongWith (notes, lead, height); w.isNotEmpty()) bad << style << ":" << lead << " " << w;
+                const auto c = VocalChiefProcessor::unpackChord (p->telemetry.chordNow.load());
+                auto all = notes;
+                all.push_back (lead);
+                thirds += std::any_of (all.begin(), all.end(), [&] (int n) { return vc::harmony::pcOf (n) == vc::harmony::pcOf (c.root + c.third); });
+                ++looked;
+                for (int n : notes) line << n << " ";
+            }
+            head.playing = false;
+            different.insert (line);
+            p->setPlayHead (nullptr);
+        }
+        check (bad.isEmpty() && looked > 200, "Reparto en LIVE ("_u + heights[height] + "): 8 estilos, " + juce::String (looked) + " notas sin cruces, choques ni notas ajenas " + bad.substring (0, 200));
+        check (thirds >= looked * 9 / 10, "Reparto en LIVE: la 3ª del acorde está en "_u + juce::String (100.0 * thirds / looked, 1) + " % (mín. 90 %)"_u);
+        // A un solo lado los estilos solo se distinguen por la separación: algunos coinciden.
+        check ((int) different.size() >= (height == 0 ? 8 : 5), "Reparto en LIVE: estilos que cantan distinto, "_u + juce::String ((int) different.size()) + " de 8");
+    }
+    const double slowest = *std::max_element (fastest.begin(), fastest.end());
+    check (slowest < 0.5 * 1000.0 * block / sr, "Reparto en LIVE: el bloque más lento, "_u + juce::String (slowest, 2) + " ms de los 5,33 que dura");
+
+    // Suena lo que dice la ventana, y una voz a intervalo fijo no entra en el reparto.
+    auto p = make (15);
+    set (*p, "natural", 0.0f);
+    set (*p, "outputMode", 1);
+    set (*p, "arrange", 2.0f);
+    set (*p, "h2Mode", 1.0f);
+    set (*p, "h2Semitones", 12.0f);
+    const auto out = run (*p, steady (1.0, hz (60)), { block });
+    const auto& n = p->telemetry.voiceNote;
+    checkVoices (*p, out, { n[0].load(), 72, n[2].load(), n[3].load() }, "Reparto en LIVE: suena lo que se ve, y H2 sigue a su octava");
+    check (wrongWith ({ n[0].load(), n[2].load(), n[3].load() }, 60, 0).isEmpty(), "Reparto en LIVE: con tres voces y sin acordes, se deduce uno");
+}
+
+/** Reparto por estilos en Pista. */
+void testArrangeTrack()
+{
+    const auto song = tuneSong();
+    FakeHead head;
+    head.song = true;
+    auto p = makeTrack (head);
+    allModes (*p, vc::VoiceMode::Diatonic);
+    set (*p, "chords", (float) (int) vc::ChordSource::Written);
+    p->harmony.setText ("C | Am | F | G7");
+    set (*p, "arrange", 2.0f);
+    p->track.arm();
+    playWith (*p, head, song, {});
+    const auto ready = [&] { p->updateHarmony(); p->track.waitUntilReady (30000); p->updateHarmony(); return p->track.waitUntilReady (30000); };
+    const auto line = [&] (juce::String* bad = nullptr, int height = 0) {
+        const auto s = p->track.settings();
+        const auto list = *p->track.notes();
+        juce::String text;
+        for (const auto& n : list)
+        {
+            std::vector<int> notes;
+            for (int v = 0; v < 4; ++v)
+            {
+                const auto parts = vc::TrackMode::pieces (s, *p->track.score(), v, n);
+                for (const auto& q : parts) text << q.note << (parts.size() > 1 ? "/" : " ");
+                notes.push_back (parts.back().note);
+            }
+            if (bad != nullptr)
+                if (const auto w = wrongWith (notes, n.sung.midi, height); w.isNotEmpty()) *bad << n.sung.midi << " " << w;
+        }
+        return text;
+    };
+    std::set<juce::String> different;
+    juce::String bad;
+    for (int style = 1; style <= 8; ++style)
+    {
+        set (*p, "arrange", (float) style);
+        if (! ready()) bad << "sin acabar ";
+        different.insert (line (&bad));
+    }
+    for (int height = 1; height < 3; ++height)
+    {
+        set (*p, "arrangeHeight", (float) height);
+        if (! ready()) bad << "sin acabar ";
+        line (&bad, height);
+    }
+    check (bad.isEmpty() && different.size() == 8 && p->track.notes()->size() >= 28, "Reparto en Pista: 8 estilos distintos y 2 alturas, sin cruces, choques ni notas ajenas " + bad.substring (0, 200));
+
+    set (*p, "arrangeHeight", 0.0f);
+    set (*p, "arrange", 2.0f);
+    ready();
+    const auto text = line();
+    const auto out = playWith (*p, head, song, {});
+    juce::MemoryBlock saved;
+    p->getStateInformation (saved);
+
+    // Lo que se ve es lo que suena: se comprueba voz a voz, a solas en la primera nota larga.
+    const auto s = p->track.settings();
+    const auto list = *p->track.notes();
+    const auto longest = *std::max_element (list.begin(), list.end(), [] (const auto& a, const auto& b) { return a.sung.last - a.sung.first < b.sung.last - b.sung.first; });
+    const double hop = p->track.score()->contour.hop, from = longest.sung.first * hop + 0.1, to = longest.sung.last * hop - 0.05;
+    juce::String sounds;
+    bool same = true;
+    for (int v = 0; v < 4; ++v)
+    {
+        for (int k = 0; k < 4; ++k) set (*p, "h" + juce::String (k + 1) + "Level", k == v ? 0.0f : -60.0f);
+        stopSong (*p, head);
+        const auto one = playWith (*p, head, song, {});
+        const float note = noteIn (one, from, to);
+        const auto parts = vc::TrackMode::pieces (s, *p->track.score(), v, longest);
+        sounds << juce::String (note, 1) << "/" << parts[0].note << " ";
+        same = same && parts.size() == 1 && std::abs (note - (float) parts[0].note) < 0.2f;
+    }
+    check (same, "Reparto en Pista: cada voz canta la nota que se ve, " + sounds);
+    for (int k = 0; k < 4; ++k) set (*p, "h" + juce::String (k + 1) + "Level", -6.0f);
+
+    // Una nota fijada a mano manda, y las demás no se mueven.
+    auto edited = list;
+    const int fixed = vc::TrackMode::noteFor (s, *p->track.score(), 0, list[5]) + 1;
+    edited[5].voice[0].note = fixed;
+    p->track.edit (edited);
+    ready();
+    check (vc::TrackMode::noteFor (p->track.settings(), *p->track.score(), 0, (*p->track.notes())[5]) == fixed, "Reparto en Pista: la nota fijada a mano manda"_u);
+    p->track.undo();
+    ready();
+    check (line() == text, "Reparto en Pista: al deshacer vuelve la misma");
+
+    // Corregir la voz cantada rehace el reparto; cortar una nota no lo rompe.
+    edited = list;
+    edited[8].sung.midi += 2;
+    edited[8].corrected = true;
+    vc::TrackMode::cut (edited, *p->track.score(), 12, (edited[12].sung.first + edited[12].sung.last) / 2);
+    p->track.edit (edited);
+    ready();
+    bad.clear();
+    line (&bad);
+    check (bad.isEmpty(), "Reparto en Pista: al corregir la voz y cortar, sigue sin choques " + bad);
+
+    p->setPlayHead (nullptr);
+    p = makeTrack (head);
+    p->setStateInformation (saved.getData(), (int) saved.getSize());
+    ready();
+    const auto again = playWith (*p, head, song, {});
+    float diff = 0.0f;
+    for (int i = 0; i < out.getNumSamples(); ++i) diff = std::max (diff, std::abs (out.getSample (0, i) - again.getSample (0, i)));
+    check (line() == text && diff < 1.0e-3f, "Reparto en Pista: al abrir el proyecto suena igual (diferencia " + juce::String (diff, 6) + ")");
+    // Cambiar un solo acorde rehace un trozo: tiene que quedar igual que calculado de una vez.
+    p->harmony.setText ("C | Am | F | G7 | C | Am | F | Em");
+    ready();
+    const auto touched = playWith (*p, head, song, {});
+    p->getStateInformation (saved);
+    auto fresh = makeTrack (head);
+    fresh->setStateInformation (saved.getData(), (int) saved.getSize());
+    std::swap (p, fresh);
+    ready();
+    const auto whole = playWith (*p, head, song, {});
+    diff = 0.0f;
+    for (int i = 0; i < whole.getNumSamples(); ++i) diff = std::max (diff, std::abs (whole.getSample (0, i) - touched.getSample (0, i)));
+    check (diff < 1.0e-3f, "Reparto en Pista: cambiar un acorde suena igual que calcularlo entero (diferencia " + juce::String (diff, 6) + ")");
+    fresh->setPlayHead (nullptr);
+
+    set (*p, "arrange", 0.0f);
+    ready();
+    check (vc::TrackMode::noteFor (p->track.settings(), *p->track.score(), 0, (*p->track.notes())[0]) == 67, "Reparto en Pista: al quitarlo vuelven los intervalos");
+    p->setPlayHead (nullptr);
+}
+
 void testNoAllocations()
 {
     auto p = make (15, true, true);
@@ -1787,6 +2086,7 @@ void testNoAllocations()
         if (i % 7 == 0) midi.addEvent (juce::MidiMessage::noteOn (1 + (int) (rng() % 4), 40 + (int) (rng() % 40), (juce::uint8) 90), n / 2);
         if (i % 11 == 0) midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
         if (i % 13 == 0) set (*p, "h" + juce::String (1 + (int) (rng() % 4)) + "Mode", (float) (rng() % 4));
+        if (i % 17 == 0) { set (*p, "arrange", (float) (rng() % 9)); set (*p, "arrangeHeight", (float) (rng() % 3)); }
         if (i % 97 == 0) { set (*p, "register", (float) (rng() % 3)); set (*p, "outputMode", (float) (rng() % 2)); p->applyPendingLatency(); }
         g_allocs = 0;
         g_armed = true;
@@ -1929,7 +2229,12 @@ int main (int argc, char** argv)
         set (*p, "h4Mode", 1);
         juce::MidiBuffer midi;
         midi.addEvent (juce::MidiMessage::noteOn (1, 53, (juce::uint8) 100), 0);
-        if (argc > 3) // «live»: siguiendo la escala de Ableton
+        if (argc > 3 && juce::String (argv[3]) == "reparto")
+        {
+            allModes (*p, vc::VoiceMode::Diatonic);
+            set (*p, "arrange", 2.0f);
+        }
+        else if (argc > 3) // «live»: siguiendo la escala de Ableton
         {
             set (*p, "keyFromLive", 1.0f);
             sendKey (*p->link, 1, 9, 0b010110101101);
@@ -2097,6 +2402,108 @@ int main (int argc, char** argv)
         }
         return 0;
     }
+    if (argc > 3 && juce::String (argv[1]) == "--reparto")
+    {
+        // Una voz real con acompañamiento: <wav> <prefijo>. Escribe la mezcla con varios repartos y cuenta sus problemas.
+        const juce::File file (juce::String::fromUTF8 (argv[2]));
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        FakeHead head;
+        head.song = true;
+        head.tempo = 60.0;
+        const double rate = reader->sampleRate;
+        head.rate = rate;
+        juce::AudioBuffer<float> audio (1, (int) reader->lengthInSamples);
+        reader->read (&audio, 0, audio.getNumSamples(), 0, true, false);
+        const std::vector<float> x (audio.getReadPointer (0), audio.getReadPointer (0) + audio.getNumSamples());
+        auto p = makeTrack (head, rate);
+        allModes (*p, vc::VoiceMode::Diatonic);
+        p->track.loadFile (file, 0.0);
+        const auto ready = [&] { for (int i = 0; i < 2; ++i) { stopSong (*p, head); p->updateHarmony(); p->track.waitUntilReady (60000); } };
+        ready();
+        p->findKey();
+        // Acordes: cada dos segundos, la tríada de la escala que más cubre lo cantado, con preferencia por las habituales.
+        const auto scale = p->scaleInUse();
+        const auto notes = *p->track.notes();
+        const double hop = p->track.score()->contour.hop;
+        std::vector<vc::harmony::Chord> chords;
+        for (double t = 0.0; t < 8.0; t += 2.0)
+        {
+            vc::harmony::Chord best;
+            double most = -1.0;
+            for (int d : { 0, 3, 4, 5, 1, 2 })
+            {
+                const int tonic = 60 + scale.tonic, a = scale.diatonicShift (tonic, d), b = scale.diatonicShift (tonic, d + 2), c = scale.diatonicShift (tonic, d + 4);
+                const auto mask = (vc::harmony::PcMask) (vc::harmony::bit (a) | vc::harmony::bit (b) | vc::harmony::bit (c));
+                double sum = d == 0 ? 0.15 : d >= 3 ? 0.1 : 0.0;
+                for (const auto& n : notes)
+                    if (vc::harmony::has (mask, n.sung.midi)) sum += std::max (0.0, std::min (t + 2.0, (n.sung.last + 1) * hop) - std::max (t, n.sung.first * hop));
+                if (sum > most) { most = sum; best = vc::harmony::chordFrom (vc::harmony::pcOf (a), vc::harmony::pcOf (a), mask); }
+            }
+            chords.push_back (best);
+        }
+        juce::String text;
+        for (const auto& c : chords) text << juce::String (vc::harmony::chordName (c)) << ":2 ";
+        set (*p, "chords", (float) (int) vc::ChordSource::Written);
+        p->harmony.setText (text);
+        set (*p, "trackLead", 1.0f);
+        std::vector<float> band (x.size(), 0.0f);
+        for (size_t c = 0; c < chords.size(); ++c)
+            for (int n = 48; n < 65; ++n)
+                if (vc::harmony::has (chords[c].tones(), n) || (n < 60 && vc::harmony::pcOf (n) == chords[c].root))
+                    for (int h = 1; h <= 5; ++h)
+                        for (size_t i = (size_t) (c * 2.0 * rate); i < std::min (x.size(), (size_t) ((c + 1) * 2.0 * rate)); ++i)
+                        {
+                            const double t = (double) i / rate - c * 2.0;
+                            band[i] += (float) (0.02 / h * std::exp (-1.5 * t) * std::min ({ 1.0, t * 200.0, (2.0 - t) * 50.0 }) * std::sin (juce::MathConstants<double>::twoPi * h * hz (n) * t));
+                        }
+        std::printf ("%s | %s %s | %s\n", file.getFileNameWithoutExtension().toRawUTF8(), vc::harmony::chordName (vc::harmony::Chord { scale.tonic, scale.tonic, 4, 7 }).c_str(),
+                     scale == vc::harmony::Scale::major (scale.tonic) ? "mayor" : "menor", text.toRawUTF8());
+        for (int style = 0; style <= 8; ++style)
+        {
+            set (*p, "arrange", (float) style);
+            ready();
+            // Segundos cantados con choque (semitono o unísono con la voz), con dos voces en la misma nota o cruzadas, y con notas ajenas al acorde.
+            const auto s = p->track.settings();
+            double sung = 0.0, clash = 0.0, cross = 0.0, foreign = 0.0;
+            for (const auto& n : notes)
+            {
+                std::array<std::vector<vc::TrackMode::Piece>, 4> parts;
+                for (int v = 0; v < 4; ++v) parts[(size_t) v] = vc::TrackMode::pieces (s, *p->track.score(), v, n);
+                for (int f = n.sung.first; f <= n.sung.last; ++f)
+                {
+                    int note[4];
+                    for (int v = 0; v < 4; ++v)
+                        for (const auto& q : parts[(size_t) v]) if (f >= q.first && f <= q.last) note[v] = q.note;
+                    const auto& c = chords[std::min (chords.size() - 1, (size_t) (f * hop / 2.0))];
+                    bool a = false, b = false;
+                    int d = 0;
+                    for (int v = 0; v < 4; ++v)
+                    {
+                        a |= vc::harmony::clashesWithLead (note[v], n.sung.midi);
+                        d += ! vc::harmony::has (c.tones(), note[v]);
+                        for (int w = 0; w < v; ++w) b |= note[w] <= note[v];
+                    }
+                    sung += hop; clash += a ? hop : 0.0; cross += b ? hop : 0.0; foreign += d * 0.25 * hop;
+                }
+            }
+            std::printf ("  estilo %d: choque %.1f %%, cruce o repetida %.1f %%, fuera del acorde %.1f %%\n", style, 100 * clash / sung, 100 * cross / sung, 100 * foreign / sung);
+            if (style > 2) continue;
+            auto out = playSong (*p, head, x, 0, (int) x.size());
+            stopSong (*p, head);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < out.getNumSamples(); ++i) out.addSample (c, i, band[(size_t) i]);
+            juce::File wav (juce::String::fromUTF8 (argv[3]) + juce::String (style) + ".wav");
+            wav.deleteFile();
+            std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (wav);
+            juce::WavAudioFormat format;
+            if (auto w = format.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (24)))
+                w->writeFromAudioSampleBuffer (out, 0, out.getNumSamples());
+        }
+        p->setPlayHead (nullptr);
+        return 0;
+    }
     if (argc > 3 && juce::String (argv[1]) == "--snapshot-notas")
     {
         // Editor con un audio real: <png> <wav> [capa] [acordes]
@@ -2206,8 +2613,8 @@ int main (int argc, char** argv)
     const int part = argc > 2 && juce::String (argv[1]) == "--part" ? juce::String (argv[2]).getIntValue() : -1;
     const std::vector<std::vector<void (*)()>> parts {
         { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems, testClicks, testBypass,
-          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testLiveChords, testHarmonyCore, testHarmonyLive, testHelp, testNoAllocations, testState, testOddBlocks },
-        { testHarmonyTrack, testTrackMode, testTrackPlugin, testTrackState, testNoteEditing, testNoteTiming },
+          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks },
+        { testArrangeTrack, testHarmonyTrack, testTrackMode, testTrackPlugin, testTrackState, testNoteEditing, testNoteTiming },
         { testTrackFile, testCpu } };
     for (int i = 0; i < (int) parts.size(); ++i)
         if (part < 0 || part == i)

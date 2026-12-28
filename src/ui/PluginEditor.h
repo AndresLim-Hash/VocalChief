@@ -51,7 +51,7 @@ private:
     std::vector<Guide::Step> steps (Topic);
 
     VocalChiefProcessor& processor;
-    Choice engineMode, key, scale, reg, midiMode, output;
+    Choice engineMode, key, scale, reg, midiMode, output, arrange, arrangeHeight;
     Fader leadLevel, gate, consonants, glide, natural, hardness, variation;
     Toggle align, trackLead, keyFromLive;
     juce::TextButton captureButton, placeButton, clearButton, notesButton, chordsButton, helpButton;

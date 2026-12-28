@@ -40,6 +40,8 @@ VocalChiefEditor::VocalChiefEditor (VocalChiefProcessor& p) : AudioProcessorEdit
     addChoice (reg, "register");
     addChoice (midiMode, "midiMode");
     addChoice (output, "outputMode");
+    addChoice (arrange, "arrange");
+    addChoice (arrangeHeight, "arrangeHeight");
     addSlider (leadLevel, "leadLevel", Theme::silver);
     addSlider (gate, "gate", Theme::silver);
     addSlider (consonants, "consonants", Theme::silver);
@@ -160,8 +162,9 @@ void VocalChiefEditor::timerCallback()
     {
         const int mode = s.mode.box.getSelectedItemIndex();
         s.semitones.box.setVisible (mode == (int) vc::VoiceMode::Fixed);
-        s.degrees.box.setVisible (mode == (int) vc::VoiceMode::Diatonic);
+        s.degrees.box.setVisible (mode == (int) vc::VoiceMode::Diatonic && processor.arrangeStyle() < 0);
     }
+    arrangeHeight.box.setVisible (processor.arrangeStyle() >= 0);
     using Live = VocalChiefProcessor::LiveKey;
     const auto live = processor.liveKeyStatus();
     const bool fromLive = live == Live::Following || live == Live::NoSignal;
@@ -228,6 +231,8 @@ void VocalChiefEditor::resized()
     keyFromLive.box.setBounds (106, 414, 290, 22);
     chordsButton.setBounds (chords.isVisible() ? 20 : 400, chords.isVisible() ? 72 : 412, chords.isVisible() ? 70 : 160, 25);
     trackLead.box.setBounds (28, 556, 250, 24);
+    arrange.box.setBounds (cell (656, 0).withWidth (210));
+    arrangeHeight.box.setBounds (cell (656, 1).withWidth (210));
     hardness.box.setBounds (cell (385, 1));
     variation.box.setBounds (cell (385, 2));
     captureButton.setBounds (34, 174, 130, 24);
@@ -327,6 +332,8 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         g.setColour (Theme::dim);
         if (strips[(size_t) v].mode.box.getSelectedItemIndex() == (int) vc::VoiceMode::Midi)
             g.drawText (u8 ("Canta la nota MIDI"), area.getX() + 12, area.getY() + 85, 180, 24, juce::Justification::centredLeft);
+        else if (strips[(size_t) v].mode.box.getSelectedItemIndex() == (int) vc::VoiceMode::Diatonic && processor.arrangeStyle() >= 0)
+            g.drawText ("Reparto: " + arrange.box.getText(), area.getX() + 12, area.getY() + 85, 180, 24, juce::Justification::centredLeft);
         g.drawText ("Nivel", area.getX() + 12, area.getY() + 114, 40, 24, juce::Justification::centredLeft);
         g.drawText ("Pan", area.getX() + 12, area.getY() + 138, 40, 24, juce::Justification::centredLeft);
     }
@@ -350,6 +357,8 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         if (i < 4) g.drawText (left[i], 32, 440 + i * 29, 78, 24, juce::Justification::centredLeft);
         g.drawText (right[i], 299, 440 + i * 29, 86, 24, juce::Justification::centredLeft);
     }
+    g.drawText ("Reparto", 580, 440, 76, 24, juce::Justification::centredLeft);
+    if (processor.arrangeStyle() >= 0) g.drawText ("Altura", 580, 469, 76, 24, juce::Justification::centredLeft);
     if (! key.box.isVisible())
     {
         const auto inUse = processor.scaleInUse();
@@ -363,22 +372,17 @@ void VocalChiefEditor::paint (juce::Graphics& g)
         g.setFont (Theme::font (12.0f));
         g.setColour (Theme::dim);
     }
-    auto help = juce::Rectangle<int> (580, 440, 286, 140);
+    auto help = juce::Rectangle<int> (580, 500, 286, 82);
     if (tracking)
     {
-        g.drawFittedText (u8 ("1. Pulsa «Capturar» y reproduce la canción: el plugin guarda la voz de esta pista. También puedes arrastrar un archivo de audio.\n"
-                              "2. Elige tonalidad, acordes e intervalos.\n"
-                              "3. «Editar notas», arriba: corrige las que no te gusten.\n\n"
-                              "Afinación dura: 0 % conserva tu vibrato; 100 % clava cada nota.\n"
-                              "Variación: cada voz entra y afina un poco a su aire."), help, juce::Justification::topLeft, 10);
+        g.drawFittedText (u8 ("1. Pulsa «Capturar» y reproduce la canción, o arrastra un archivo de audio.\n"
+                              "2. Elige tonalidad, acordes y reparto.\n"
+                              "3. «Editar notas», arriba: corrige las que no te gusten."), help, juce::Justification::topLeft, 5);
         return;
     }
-    g.drawFittedText (u8 ("Diatónico: la voz sigue la tonalidad y, si los hay, los acordes.\n"
-                          "Intervalo fijo: siempre los mismos semitonos.\n"
-                          "MIDI: canta la nota que tocas.\n\n"
-                          "Natural: afinación y timbre propios en cada voz, con dos o más encendidas.\n"
-                          "Tesitura: elige la más aguda que cubra tu voz. Grave llega a Re2, Media a La2 y Aguda a Mi3."),
-                      help, juce::Justification::topLeft, 9);
+    g.drawFittedText (u8 ("Reparto: las voces en Diatónico se reparten el acorde; por intervalos, cada una sigue el suyo.\n"
+                          "Tesitura: la más aguda que cubra tu voz. Grave llega a Re2, Media a La2 y Aguda a Mi3."),
+                      help, juce::Justification::topLeft, 5);
 }
 
 /** Panel del modo Pista: estado, forma de onda capturada y cursor de la canción. */

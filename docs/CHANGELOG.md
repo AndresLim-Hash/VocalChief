@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.12.0] 28-12-2026: reparto de voces por estilos (Etapa 7, D-085)
+- Control «Reparto», en LIVE y en Pista: con un estilo (Natural, Pop, R&B, Soul, Close, Open, Counterpoint o Electrónico), las voces en Diatónico se reparten las notas del acorde. H1 es la más aguda, no se cruzan y no chocan con la voz. Por defecto, «Por intervalos», como hasta ahora.
+- «Altura»: donde diga el estilo, o todas por encima o por debajo de la voz.
+- Sin acordes, se deducen de la tonalidad.
+- Se puede mezclar con voces a intervalo fijo o por MIDI, y en Pista las notas fijadas a mano mandan.
+- Corregido antes de publicarse: con voces muy graves o muy agudas, el motor de la PoC-6 podía cerrar el programa.
+- Corregido: un proyecto de Pista no sonaba exactamente igual al reabrirlo, porque la primera vez no se usaba el audio de 24 bits que se guarda.
+- Por intervalos (4 voces reales): LIVE es idéntico bit a bit a la 0.11.0. En Pista cambia solo por usar el audio de 24 bits: mismas notas, la fase de las armonías varía y el nivel por octavas se mueve hasta 0,5 dB en una voz y 0,02 dB en las otras tres. Sin ese paso, también es idéntico.
+- VcHostTests: 240 comprobaciones. Sin instalar ni probar en Ableton; escucha a ciegas preparada, sin responder.
+
 ## [0.11.0] 28-12-2026: acordes y melodía para las armonías (P5, D-084)
 - Botón «Acordes»: las voces en Diatónico se ajustan al acorde, en LIVE y en Pista. Fuentes: escritos, MIDI, Live (MASTER LINK) y de oído por el sidechain. «El mejor disponible» usa MIDI, escritos, Live y oído, en ese orden. Sustituye al interruptor «Acordes de Live»; los proyectos anteriores se convierten solos.
 - Progresión escrita: un acorde por compás o varios entre barras, duración en pulsos, repetición, y nombres ingleses o españoles. También se puede soltar un archivo .mid en la ventana.

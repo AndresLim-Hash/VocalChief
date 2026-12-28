@@ -39,6 +39,26 @@ inline int chromatic (int lead, int generic, const Chord& c, const Scale& s) noe
     return lead + dir * (species[g][0] + 12 * oct);
 }
 
+/** Acorde que se supone cuando nadie da ninguno: tríada de la escala con la nota de la lead. Se queda la anterior mientras valga;
+    si no, por orden de uso: I, IV, V, vi, ii, iii, vii. Con una nota de fuera de la escala no cambia. */
+inline Chord impliedChord (int lead, const Scale& s, const Chord& before) noexcept
+{
+    static constexpr int order[] = { 0, 3, 4, 5, 1, 2, 6 };
+    if (lead < 0 || ! s.valid())
+        return before;
+    if (before.valid() && has (before.tones(), lead) && (before.tones() & ~s.mask) == 0)
+        return before;
+    const int tonic = 60 + s.tonic;
+    for (int degree : order)
+    {
+        const int root = s.diatonicShift (tonic, degree), third = s.diatonicShift (tonic, degree + 2), fifth = s.diatonicShift (tonic, degree + 4);
+        const PcMask m = (PcMask) (bit (root) | bit (third) | bit (fifth));
+        if (has (m, lead))
+            return chordFrom (pcOf (root), pcOf (root), m);
+    }
+    return before;
+}
+
 inline int chordTone (int lead, int index, const Chord& c) noexcept
 {
     if (! c.valid() || index == 0)

@@ -44,6 +44,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "keyFromLive", 1 }, "Tonalidad de Live", false));
     choice ("chords", "Acordes", { "Sin acordes", u8 ("El mejor disponible"), "Escritos", "MIDI", "De Live (MASTER LINK)", u8 ("De oído (sidechain)") }, 0);
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "chordLatch", 1 }, "Mantener el acorde MIDI", true));
+    choice ("arrange", "Reparto", { "Por intervalos", "Natural", "Pop", "R&B", "Soul", "Close", "Open", "Counterpoint", u8 ("Electrónico") }, 0);
+    choice ("arrangeHeight", "Reparto: altura", { u8 ("Según el estilo"), "Por encima", "Por debajo" }, 0);
     choice ("midiMode", "MIDI directo", { "Canales 1-4", "Un canal por altura" }, 1);
 
     // Por defecto: 5ª y 3ª por encima, 4ª y 8ª por debajo, abiertas en el estéreo.
@@ -95,6 +97,8 @@ VocalChiefProcessor::VocalChiefProcessor()
     keyFromLiveParam = get ("keyFromLive");
     chordsParam = get ("chords");
     latchParam = get ("chordLatch");
+    arrangeParam = get ("arrange");
+    heightParam = get ("arrangeHeight");
     for (int v = 0; v < vc::numVoices; ++v)
     {
         const juce::String id = "h" + juce::String (v + 1);
@@ -156,6 +160,8 @@ vc::TrackMode::Settings VocalChiefProcessor::trackSettings() const
     s.hardness = hardnessParam->load() * 0.01f;
     s.variation = variationParam->load() * 0.01f;
     s.harmony = harmony.song();
+    s.style = arrangeStyle();
+    s.height = arrangeHeight();
     for (size_t v = 0; v < s.voices.size(); ++v)
         s.voices[v] = { (vc::VoiceMode) juce::roundToInt (voiceParams[v].mode->load()), juce::roundToInt (voiceParams[v].semitones->load()),
                         juce::roundToInt (voiceParams[v].degrees->load()) + firstDegree };
@@ -535,6 +541,7 @@ void VocalChiefProcessor::readParameters (bool bypassed)
     engine.setNatural (naturalParam->load() * 0.01f);
     engine.setGlide (glideParam->load());
     engine.setScale (scaleInUse());
+    engine.setArrange (arrangeStyle(), arrangeHeight());
     const auto wantedChords = chordSource();
     liveThere = (wantedChords == vc::ChordSource::Live || wantedChords == vc::ChordSource::Best) && telemetry.playing.load() && link->alive();
     if (! liveThere)

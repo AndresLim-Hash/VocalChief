@@ -6,6 +6,7 @@
 #include "Voicing.h"
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <vector>
 
@@ -36,6 +37,7 @@ struct Pin
 struct ArrangerConfig
 {
     StyleId style = StyleId::Pop;
+    Height height = Height::Style;
     int nVoices = 4;
     Scale scale;
     Tessitura tessitura;
@@ -44,6 +46,8 @@ struct ArrangerConfig
     int optionCandidates = 96; // ídem para las alternativas B–D de cada acorde
     int optionBeam = 16;
     int minDistance = 3; // semitonos (L1) entre los voicings de cabecera de dos alternativas
+    int top = 88;              // nota más aguda permitida
+    const std::atomic<bool>* stop = nullptr; // si se pone a true, termina cuanto antes y el resultado no vale
     bool computeOptions = true; // las alternativas pueden calcularse aparte (hilo compositor) después del arreglo
 };
 
@@ -62,7 +66,7 @@ public:
         cfg = c;
         style = makeStyle (c.style);
         for (int a = 0; a < 4; ++a)
-            profiles[(size_t) a] = makeProfile (style, (Alt) a, c.nVoices);
+            profiles[(size_t) a] = makeProfile (style, (Alt) a, c.nVoices, c.height);
     }
 
     const Style& getStyle() const noexcept { return style; }
@@ -93,6 +97,8 @@ public:
         // 1. Candidatos del perfil A y Viterbi global.
         buildCandidates (profiles[0], ev, chords, 0, n, pinOf, candA);
         out.path.assign ((size_t) n, Voicing {});
+        if (stopped())
+            return out;
         solveChain (profiles[0], ev, candA, 0, n, nullptr, -1, nullptr, -1, out.path.data(), 0, cfg.beam);
 
         // 2. Alternativas por acorde, con el arreglo como contexto (acorde anterior y siguiente).
@@ -187,6 +193,14 @@ private:
         int hold = -1; // en eventos de adorno con "hold": índice del candidato del evento anterior que se mantiene
     };
 
+    bool stopped() const noexcept { return cfg.stop != nullptr && cfg.stop->load(); }
+    int cheapest (int t) const noexcept
+    {
+        int arg = alive[(size_t) t].front();
+        for (int c : alive[(size_t) t])
+            if (dp[(size_t) t][(size_t) c] < dp[(size_t) t][(size_t) arg]) arg = c;
+        return arg;
+    }
     static bool lexLess (const Voicing& a, const Voicing& b) noexcept { return a.n < b.n; }
 
     EventCtx ctx (const std::vector<LeadEvent>& ev, const std::vector<ChordEvent>& chords, int i) const
@@ -197,6 +211,7 @@ private:
         c.lead = ev[(size_t) i].lead;
         c.prevLead = i > 0 ? ev[(size_t) i - 1].lead : -1;
         c.ornamental = ev[(size_t) i].ornamental && ! style.ornamentHold;
+        c.top = cfg.top;
         return c;
     }
 
@@ -208,6 +223,8 @@ private:
         out.resize ((size_t) (e - b));
         for (int i = b; i < e; ++i)
         {
+            if (stopped())
+                return;
             auto& cs = out[(size_t) (i - b)];
             cs.clear();
             const LeadEvent& le = ev[(size_t) i];
@@ -223,7 +240,7 @@ private:
             {
                 const auto& prev = out[(size_t) (i - b - 1)];
                 for (int k = 0; k < (int) prev.size(); ++k)
-                    if (compatibleWithLead (prev[(size_t) k].v, le.lead))
+                    if (canHold (p, prev[(size_t) k].v, le.lead))
                         cs.push_back ({ prev[(size_t) k].v, 0.0f, k }); // se mantiene: el coste ya se pagó en la nota anterior
                 if (! cs.empty())
                     continue;
@@ -259,6 +276,8 @@ private:
         alive.resize ((size_t) len);
         for (int t = 0; t < len; ++t)
         {
+            if (stopped())
+                return;
             const int i = b + t;
             const auto& cs = cands[(size_t) (i - base)];
             auto& d = dp[(size_t) t];
@@ -271,6 +290,8 @@ private:
                 int arg = -1;
                 if (t == 0)
                     best = left != nullptr ? transitionCost (p, *left, leftLead, cs[c].v, ev[(size_t) i].lead) : 0.0f;
+                else if (alive[(size_t) t - 1].empty()) // la nota anterior no tuvo ningún voicing posible: se empieza de nuevo
+                    best = 0.0f;
                 else if (cs[c].hold >= 0)
                 {
                     best = dp[(size_t) t - 1][(size_t) cs[c].hold];
@@ -327,7 +348,10 @@ private:
             const auto& cs = cands[(size_t) (b + t - base)];
             out[t] = cs.empty() ? Voicing {} : cs[(size_t) arg].v;
             if (t > 0)
-                arg = std::max (0, bp[(size_t) t][(size_t) arg]);
+            {
+                const int before = cs.empty() ? -1 : bp[(size_t) t][(size_t) arg];
+                arg = before >= 0 || alive[(size_t) t - 1].empty() ? std::max (0, before) : cheapest (t - 1);
+            }
         }
     }
 
