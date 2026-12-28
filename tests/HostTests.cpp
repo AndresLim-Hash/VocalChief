@@ -48,12 +48,14 @@ struct FakeHead : juce::AudioPlayHead
     long long sample = -1; // -1: el host no la da
     bool song = false;     // da también el pulso y el compás (4/4)
     double rate = 48000.0, tempo = 120.0;
+    double cursor = -1.0;  // parado, el pulso del cursor aunque `sample` diga otra cosa, como Live recién abierto
     juce::Optional<PositionInfo> getPosition() const override
     {
         PositionInfo p;
         p.setIsPlaying (playing);
         p.setBpm (tempo);
         p.setPpqPosition (song ? tempo / 60.0 * (double) std::max (0LL, sample) / rate : 0.0);
+        if (! playing && cursor >= 0.0) p.setPpqPosition (cursor);
         if (song) p.setTimeSignature (TimeSignature { 4, 4 });
         if (sample >= 0) p.setTimeInSamples ((juce::int64) sample);
         return p;
@@ -2667,6 +2669,120 @@ void testPresets()
     ed.reset();
 }
 
+/** Reabrir un proyecto con frases rehechas: suena igual, también con timbre propio (KI-026). Solo se admite el residuo que deja
+    una frase cambiada al entrar la siguiente: el método arrastra algo de memoria al calcular la voz entera. */
+void testReopenPatched()
+{
+    using Track = vc::TrackMode;
+    // Ocho notas sueltas, una por compás: cada una es una frase y se puede rehacer sola.
+    std::vector<float> song ((size_t) (16.5 * sr), 0.0f);
+    const int tune[] = { 64, 60, 65, 67, 60, 64, 57, 62 };
+    for (int k = 0; k < 8; ++k)
+    {
+        const auto note = steady (1.4, hz (tune[k]));
+        std::copy (note.begin(), note.end(), song.begin() + (long) ((k * 2 + 0.2) * sr));
+    }
+    FakeHead head;
+    head.song = true;
+    auto p = makeTrack (head);
+    allModes (*p, vc::VoiceMode::Diatonic);
+    set (*p, "chords", (float) (int) vc::ChordSource::Written);
+    p->harmony.setText ("C | Am | F | G7");
+    set (*p, "arrange", 2.0f);
+    set (*p, "h1Timbre", 3.0f);
+    p->track.arm();
+    playWith (*p, head, song, {});
+    const auto ready = [] (VocalChiefProcessor& q) { for (int i = 0; i < 2; ++i) { q.updateHarmony(); q.track.waitUntilReady (30000); } return q.track.settings().arranged; };
+    const auto a = ready (*p);
+    if (a == nullptr || a->groups.size() < 4) { check (false, "Reabrir: sin reparto"); return; }
+    auto list = *p->track.notes();
+    Track::choose (list, *a, 1, 3, Track::options (*a, 1)[3]);
+    for (auto& n : list) if (n.sung.first >= a->events[(size_t) a->groups[2].begin].first) { n.voice[0].note = 72; break; } // H1, con timbre, también cambia
+    p->track.edit (list);
+    ready (*p);
+    const auto before = playWith (*p, head, song, {});
+    juce::MemoryBlock saved;
+    p->getStateInformation (saved);
+    p->setPlayHead (nullptr);
+    const auto find = [] (const juce::MemoryBlock& b) {
+        const std::string all (static_cast<const char*> (b.getData()), b.getSize());
+        return all.rfind ("VCTONOS1");
+    };
+    const auto reopened = [&] (const juce::MemoryBlock& state, juce::MemoryBlock* again) {
+        FakeHead other;
+        other.song = true;
+        auto q = makeTrack (other);
+        q->setStateInformation (state.getData(), (int) state.getSize());
+        ready (*q);
+        const auto after = playWith (*q, other, song, {});
+        if (again != nullptr) q->getStateInformation (*again);
+        q->setPlayHead (nullptr);
+        float worst = 0.0f;
+        for (int ch = 0; ch < before.getNumChannels(); ++ch)
+            for (int i = 0; i < std::min (before.getNumSamples(), after.getNumSamples()); ++i)
+                worst = std::max (worst, std::abs (before.getSample (ch, i) - after.getSample (ch, i)));
+        return worst;
+    };
+    juce::MemoryBlock again;
+    const auto at = find (saved);
+    const float same = reopened (saved, &again);
+    check (at != std::string::npos && same < 0.001f, "Reabrir: con frases rehechas suena igual (diferencia "_u + juce::String (same, 7) + ")");
+    check (find (again) != std::string::npos && reopened (again, nullptr) < 0.001f, "Reabrir: y también al guardarlo y abrirlo otra vez"_u);
+    if (at == std::string::npos) return;
+    // Sin ese dato (proyecto de la 0.13.0) o estropeado, se abre como siempre.
+    auto old = saved;
+    static_cast<char*> (old.getData())[at] = 'x';
+    const float without = reopened (old, nullptr);
+    auto broken = saved;
+    std::memset (static_cast<char*> (broken.getData()) + at + 16, 0xff, 600);
+    const float bad = reopened (broken, nullptr);
+    check (without > 5.0f * same && without < 0.05f && bad < 0.05f, "Reabrir: sin el dato o estropeado, se calcula de nuevo ("_u + juce::String (without, 5) + ", " + juce::String (bad, 5) + ")");
+}
+
+/** Archivo arrastrado y acordes escritos sin haber reproducido, con el cursor lejos (KI-025). */
+void testChordsBeforePlaying()
+{
+    std::vector<float> song ((size_t) (4.0 * sr), 0.0f);
+    const auto la3 = steady (3.0, hz (57));
+    std::copy (la3.begin(), la3.end(), song.begin() + (long) (0.5 * sr));
+    const auto file = juce::File::createTempFile ("wav");
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> os = file.createOutputStream();
+        auto w = wav.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (1).withBitsPerSample (24));
+        const float* ch[1] = { song.data() };
+        w->writeFromFloatArrays (ch, 1, (int) song.size());
+    }
+    FakeHead head;
+    head.song = true;
+    head.sample = 0;
+    head.cursor = 22.5;
+    auto p = makeTrack (head);
+    set (*p, "h1Mode", 2.0f);
+    set (*p, "h1Degrees", (float) (2 - VocalChiefProcessor::firstDegree));
+    set (*p, "chords", (float) (int) vc::ChordSource::Written);
+    p->harmony.setText ("F | A");
+    juce::AudioBuffer<float> b (p->getTotalNumOutputChannels(), block);
+    b.clear();
+    juce::MidiBuffer m;
+    p->processBlock (b, m);
+    p->track.loadFile (file, 0.0);
+    for (int i = 0; i < 3; ++i) { p->updateHarmony(); p->track.waitUntilReady (20000); }
+    const auto cut = [&] {
+        const auto list = *p->track.notes();
+        if (list.size() != 1) return -1.0;
+        const auto parts = vc::TrackMode::pieces (p->track.settings(), *p->track.score(), 0, list[0]);
+        return parts.size() == 2 ? parts[1].first * p->track.score()->contour.hop : -1.0;
+    };
+    const double still = cut();
+    playWith (*p, head, song, {});
+    for (int i = 0; i < 2; ++i) { p->updateHarmony(); p->track.waitUntilReady (20000); }
+    const double played = cut();
+    check (std::abs (still - 2.0) < 0.01 && std::abs (played - 2.0) < 0.01, "Pista sin reproducir, con el cursor lejos: el acorde cambia en el segundo "_u + juce::String (still, 2) + ", y tras reproducir en el " + juce::String (played, 2));
+    p->setPlayHead (nullptr);
+    file.deleteFile();
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;
@@ -3128,7 +3244,7 @@ int main (int argc, char** argv)
     const int part = argc > 2 && juce::String (argv[1]) == "--part" ? juce::String (argv[2]).getIntValue() : -1;
     const std::vector<std::vector<void (*)()>> parts {
         { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems, testClicks, testBypass,
-          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks, testOptionsLive, testCharacter, testPresets, testCharacterTrack },
+          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks, testOptionsLive, testCharacter, testPresets, testCharacterTrack, testReopenPatched, testChordsBeforePlaying },
         { testOptionsTrack, testArrangeTrack, testHarmonyTrack, testTrackMode, testTrackPlugin, testTrackState, testNoteEditing, testNoteTiming },
         { testTrackFile, testCpu } };
     for (int i = 0; i < (int) parts.size(); ++i)

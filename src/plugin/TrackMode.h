@@ -185,8 +185,13 @@ private:
         track::VoicePlan plan;
         track::Method method = track::Method::Hq;
         float human = 0.0f;
+        bool patched = false;         // rehecha por frases: su tono viene de un cálculo anterior
         std::vector<float> tone, raw; // `raw`: a la frecuencia de lo capturado, si no es la del host
     };
+    /** Corrección de tono de una voz rehecha por frases: no es la que saldría al calcularla entera, así que se guarda con el proyecto.
+        `plan` identifica el cálculo; si no coincide, no se usa. */
+    struct Tone { juce::uint64 plan = 0; std::vector<float> taps; };
+    using Tones = std::array<Tone, (size_t) numVoices>;
     struct Rendered
     {
         Settings settings;
@@ -203,10 +208,13 @@ private:
     void analyseSource();
     track::VoicePlan planFor (const Settings&, const NoteList&, int voice) const;
     void setNotes (std::shared_ptr<const NoteList>);           // con inputLock tomado
-    NoteList readStored();                                     // ídem: vacía si no hay retoques; pone los favoritos
+    NoteList readStored();                                     // ídem: vacía si no hay retoques; pone los favoritos y los tonos
     bool hasFavourites() const;
     void useStoredNotes();                                     // con inputLock tomado
     void travel (std::vector<std::shared_ptr<const NoteList>>& from, std::vector<std::shared_ptr<const NoteList>>& to);
+    static juce::uint64 signature (const Made&);
+    static juce::MemoryBlock packTones (const Tones&);
+    static Tones unpackTones (const juce::MemoryBlock& notes);
     void renderVoices (const Settings&);
     void publish (std::unique_ptr<Rendered>);
     const Rendered* acquire() noexcept;
@@ -234,6 +242,7 @@ private:
     std::shared_ptr<const NoteList> list;
     std::shared_ptr<const Arranged> arranged;
     std::array<std::shared_ptr<const Favourite>, (size_t) numFavourites> favourites;
+    Tones tones;
     juce::MemoryBlock storedNotes;                     // retoques leídos de un proyecto, hasta que haya análisis
     std::vector<std::shared_ptr<const NoteList>> past, future;
     std::atomic<int> notesAsked { 0 }, notesDone { 0 };

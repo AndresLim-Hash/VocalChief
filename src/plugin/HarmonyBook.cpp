@@ -219,7 +219,9 @@ bool HarmonyBook::update (const Context& c)
     if (dirty)
     {
         dirty = false;
-        tempo.setAnchor (c.seconds, c.beat, c.beatsPerSecond);
+        // Recién abierto y parado, Live da el pulso del cursor con el segundo 0 (KI-025). Hasta que suene, vale más suponer que la canción empieza en 0.
+        const bool loose = ! c.playing && c.seconds == 0.0;
+        tempo.setAnchor (c.seconds, loose ? 0.0 : c.beat, c.beatsPerSecond);
         rebuild();
     }
     return passTo < 0.0 && std::exchange (altered, false);

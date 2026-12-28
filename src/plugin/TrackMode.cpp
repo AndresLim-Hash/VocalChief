@@ -10,7 +10,8 @@ constexpr char blobTag[8] = { 'V', 'C', 'P', 'I', 'S', 'T', 'A', '1' };
 struct BlobHeader { double start, scale; juce::int64 bytes; };
 constexpr char notesTag[8] = { 'V', 'C', 'N', 'O', 'T', 'A', 'S', '1' }; // detrás del audio; la 0.6.x lo ignora
 constexpr char timesTag[8] = { 'V', 'C', 'T', 'I', 'E', 'M', 'P', '1' }; // detrás de las notas y solo si hay tiempos movidos; antes de la 0.10 se ignora
-constexpr char picksTag[8] = { 'V', 'C', 'E', 'L', 'I', 'G', 'E', '1' }; // al final y solo si hay alternativas elegidas o favoritas; antes de la 0.13 se ignora
+constexpr char picksTag[8] = { 'V', 'C', 'E', 'L', 'I', 'G', 'E', '1' }; // detrás y solo si hay alternativas elegidas o favoritas; antes de la 0.13 se ignora
+constexpr char tonesTag[8] = { 'V', 'C', 'T', 'O', 'N', 'O', 'S', '1' }; // los últimos bytes y solo si hay voces rehechas por frases; antes de la 0.13.1 se ignora
 constexpr size_t noteBytes = 24 + 20 * (size_t) TrackMode::numVoices, maxHistory = 200;
 
 std::vector<track::Note> sungNotes (const TrackMode::NoteList& l)
@@ -407,10 +408,11 @@ void TrackMode::save (juce::MemoryBlock& dest) const
     dest.append (savedAudio->getData(), savedAudio->getSize());
     if (tune == nullptr || list == nullptr)
         dest.append (storedNotes.getData(), storedNotes.getSize()); // aún sin analizar: tal como llegaron
-    else if (*list != tune->automatic || hasFavourites())
+    else if (const auto extra = packTones (tones); *list != tune->automatic || hasFavourites() || extra.getSize() > 0)
     {
         const auto packed = packNotes (*list, favourites, tune->contour.hop);
         dest.append (packed.getData(), packed.getSize());
+        dest.append (extra.getData(), extra.getSize());
     }
 }
 
@@ -497,7 +499,80 @@ void TrackMode::setFavourite (int slot, std::shared_ptr<const Favourite> f)
     changed = true;
 }
 
-TrackMode::NoteList TrackMode::readStored() { return unpackNotes (storedNotes, tune->contour, favourites); }
+TrackMode::NoteList TrackMode::readStored()
+{
+    auto saved = unpackTones (storedNotes);
+    for (size_t v = 0; v < saved.size(); ++v)
+        if (! saved[v].taps.empty()) tones[v] = std::move (saved[v]);
+    return unpackNotes (storedNotes, tune->contour, favourites);
+}
+
+juce::uint64 TrackMode::signature (const Made& m)
+{
+    juce::uint64 h = 14695981039346656037ull;
+    const auto add = [&h] (const void* data, size_t bytes) {
+        for (size_t i = 0; i < bytes; ++i) h = (h ^ static_cast<const unsigned char*> (data)[i]) * 1099511628211ull;
+    };
+    const auto all = [&add] (const auto& v) {
+        const auto n = (juce::uint64) v.size();
+        add (&n, sizeof n);
+        add (v.data(), v.size() * sizeof v[0]);
+    };
+    all (m.plan.shift);
+    all (m.plan.timbre);
+    all (m.plan.gain);
+    all (m.plan.map);
+    const int method = (int) m.method;
+    add (&method, sizeof method);
+    add (&m.human, sizeof m.human);
+    return h;
+}
+
+// Tamaño fijo y al final del todo: se encuentra sin leer lo que hay delante.
+constexpr size_t toneBytes = sizeof tonesTag + (size_t) TrackMode::numVoices * (8 + 4 * (size_t) track::detail::toneTaps);
+
+juce::MemoryBlock TrackMode::packTones (const Tones& t)
+{
+    juce::MemoryBlock b;
+    if (std::all_of (t.begin(), t.end(), [] (const auto& x) { return x.taps.empty(); }))
+        return b;
+    juce::MemoryOutputStream o (b, false);
+    o.write (tonesTag, sizeof tonesTag);
+    for (const auto& x : t)
+    {
+        const bool there = x.taps.size() == (size_t) track::detail::toneTaps;
+        o.writeInt64 (there ? (juce::int64) x.plan : 0);
+        for (int i = 0; i < track::detail::toneTaps; ++i) o.writeFloat (there ? x.taps[(size_t) i] : 0.0f);
+    }
+    o.flush();
+    return b;
+}
+
+TrackMode::Tones TrackMode::unpackTones (const juce::MemoryBlock& notes)
+{
+    Tones t;
+    if (notes.getSize() < toneBytes)
+        return t;
+    const auto* at = static_cast<const char*> (notes.getData()) + notes.getSize() - toneBytes;
+    if (std::memcmp (at, tonesTag, sizeof tonesTag) != 0)
+        return t;
+    juce::MemoryInputStream in (at + sizeof tonesTag, toneBytes - sizeof tonesTag, false);
+    for (auto& x : t)
+    {
+        x.plan = (juce::uint64) in.readInt64();
+        x.taps.resize ((size_t) track::detail::toneTaps);
+        float most = 0.0f;
+        bool good = true;
+        for (auto& f : x.taps)
+        {
+            f = in.readFloat();
+            good = good && std::isfinite (f) && std::abs (f) < 16.0f;
+            most = std::max (most, std::abs (f));
+        }
+        if (! good || most <= 0.0f) x = {}; // todo a cero: esa voz no lo lleva
+    }
+    return t;
+}
 
 void TrackMode::useStoredNotes()
 {
@@ -1019,6 +1094,7 @@ bool TrackMode::takeInput()
         tune.reset();
         list.reset();
         favourites = {};
+        tones = {};
         past.clear();
         future.clear();
         clearRequested = false;
@@ -1055,6 +1131,7 @@ bool TrackMode::takeInput()
             {
                 tune.reset(); // desde aquí, guardar devuelve los retoques tal como llegaron
                 list.reset();
+                tones = {};
                 storedNotes = notesIn (blob->getData(), blob->getSize());
             }
             blobToLoad.reset();
@@ -1169,6 +1246,7 @@ void TrackMode::useSource (Source&& s, double at, bool isNew)
         const juce::ScopedLock sl (inputLock);
         savedAudio = block;
         storedNotes.reset();
+        tones = {};
         changed = true;
     }
     {
@@ -1293,11 +1371,13 @@ void TrackMode::renderVoices (const Settings& wanted)
     stage = (int) Status::Rendering;
     std::shared_ptr<const NoteList> now;
     std::shared_ptr<const Score> sc;
+    Tones saved;
     int asked;
     {
         const juce::ScopedLock sl (inputLock);
         now = list;
         sc = tune;
+        saved = tones;
         asked = notesAsked.load();
     }
     if (now == nullptr || sc == nullptr)
@@ -1370,7 +1450,15 @@ void TrackMode::renderVoices (const Settings& wanted)
         const int frames = (int) contour.pitch.size();
         std::vector<std::pair<int, int>> parts { { 0, frames } };
         const Made* was = sameSource ? old->made[v].get() : nullptr;
-        bool whole = was == nullptr || old->voice[v] == nullptr || was->method != made->method || was->human != made->human;
+        // Con un proyecto recién abierto, el tono con el que se guardó.
+        const bool known = ! saved[v].taps.empty() && saved[v].plan == signature (*made);
+        const bool again = known && (was == nullptr || was->tone != saved[v].taps);
+        if (again)
+        {
+            made->tone = saved[v].taps;
+            made->patched = true;
+        }
+        bool whole = again || was == nullptr || old->voice[v] == nullptr || was->method != made->method || was->human != made->human;
         if (! whole)
         {
             parts = track::changedPhrases (contour, was->plan, made->plan);
@@ -1395,7 +1483,7 @@ void TrackMode::renderVoices (const Settings& wanted)
             o.cancel = &cancel;
             const size_t size = source.x.size();
             std::vector<float> y;
-            if (whole && s.character[v].formants != 0.0f)
+            if (whole && made->tone.empty() && s.character[v].formants != 0.0f)
             {
                 // El tono se iguala con la voz antes de cambiarle el timbre: después, igualarlo desharía el cambio.
                 auto plain = made->plan;
@@ -1408,6 +1496,7 @@ void TrackMode::renderVoices (const Settings& wanted)
             {
                 y = sameRate ? *old->voice[v] : was->raw;
                 made->tone = was->tone;
+                made->patched = true;
                 for (const auto& p : parts)
                 {
                     auto sample = [&] (int f) { return f >= (int) contour.pitch.size() ? size : std::min (size, (size_t) std::llround (f * contour.hop * source.rate)); };
@@ -1442,6 +1531,12 @@ void TrackMode::renderVoices (const Settings& wanted)
     workers.clear();
     if (cancel.load())
         return;
+    {
+        const juce::ScopedLock sl (inputLock);
+        for (size_t v = 0; v < (size_t) numVoices; ++v)
+            if (next->made[v] != nullptr && next->made[v]->patched && next->made[v]->tone.size() == (size_t) track::detail::toneTaps)
+                tones[v] = { signature (*next->made[v]), next->made[v]->tone };
+    }
     renderedRate = to;
     renderedStart = start;
     publish (std::move (next));

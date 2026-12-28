@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.1] 28-12-2026: dos arreglos en Pista
+- **Acordes corridos (KI-025):** con una voz arrastrada y los acordes escritos sin haber reproducido nunca, los acordes ya salen en su sitio, sin esperar al primer Play.
+- **Reabrir con acordes o notas retocados (KI-026):** las voces rehechas por frases conservan su corrección de tono en el proyecto y vuelven a sonar igual. Son unos 4 KB más, solo si hay retoques. Los proyectos de la 0.13.0 se abren como antes.
+- El sonido sin retoques no cambia: idéntico bit a bit a la 0.12.1 con 3 voces reales, en LIVE y Pista.
+- 282 pruebas de host y 10 del instalador. **Sin instalar y sin probar en Ableton Live.**
+
 ## [0.13.0] 28-12-2026: alternativas, carácter, mapa de voces y presets (Etapas 8 a 11, D-087 a D-093)
 - **Alternativas A–D.** En Pista, cuatro soluciones por acorde: la elegida queda fijada nota a nota, se puede deshacer, pedir otras, repetir en los acordes iguales y guardar hasta cuatro versiones favoritas. En LIVE, una letra por tipo de acorde. Se guardan con el proyecto.
 - **Carácter:** timbre y vibrato propios de cada armonía, en LIVE y en Pista, sin añadir latencia.
