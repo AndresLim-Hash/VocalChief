@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.14.0] 28-12-2026: las cuatro funciones que faltaban y auditoría (Etapa 12, D-094 a D-098)
+- **Acordes a mano:** con la canción parada, en LIVE, «Siguiente acorde» y «‹» pasan por los acordes escritos. También con una nota MIDI o el pedal.
+- **Carácter:** Consonantes y Respiraciones de cada armonía, en LIVE y en Pista.
+- **Editor de notas:** las dudosas, en amarillo; el botón «Dudosas» va de una a otra.
+- **Programa independiente:** «Base», un audio para cantar encima que hace de canción; interfaces ASIO; y ahora va en el instalador.
+- Corregido: en Pista, quitar la voz y recuperarla al instante, o abrir otra mientras se cargaba la anterior, podía dejarla sin notas.
+- Corregido: con el PC muy cargado, exportar en Pista podía empezar antes de tener las voces.
+- Corregido: tras capturar, Pista se quedaba con 115 MB de más.
+- Con lo nuevo sin tocar, el sonido es idéntico bit a bit al de la 0.13.1 (3 voces reales; LIVE, Pista y Pista con retoques).
+- Medidas y límites de la auditoría en `docs/poc/ETAPA12_AUDITORIA.md`. Sin instalar ni probar en Ableton.
+
 ## [0.13.1] 28-12-2026: dos arreglos en Pista
 - **Acordes corridos (KI-025):** con una voz arrastrada y los acordes escritos sin haber reproducido nunca, los acordes ya salen en su sitio, sin esperar al primer Play.
 - **Reabrir con acordes o notas retocados (KI-026):** las voces rehechas por frases conservan su corrección de tono en el proyecto y vuelven a sonar igual. Son unos 4 KB más, solo si hay retoques. Los proyectos de la 0.13.0 se abren como antes.

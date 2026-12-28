@@ -1,0 +1,60 @@
+# Etapa 12: funciones pendientes y auditoría (0.14.0, 28-12-2026)
+
+Antes de auditar se programaron las cuatro funciones que faltaban (D-094 a D-097). **Sin instalar ni probar en Ableton, y sin escucha del usuario.**
+
+## Las cuatro funciones
+| Requisito | Qué hay | Comprobación |
+|---|---|---|
+| RF-PRG-05 | «Siguiente acorde», «‹» y «Pasar con MIDI o pedal», en LIVE y con la canción parada | `testHandSteps` |
+| RF-VOC-06 | Consonantes y Respiraciones de cada voz, en LIVE y en Pista | `testNoises` y calibración con voces reales |
+| RF-UI-02 (notas) | Notas dudosas en amarillo, botón «Dudosas» y seguridad de cada una | `testConfidence` y calibración con anotaciones humanas |
+| RF-HOST-06 | «Base»: un audio que hace de canción, y ASIO, en el programa independiente | `testReference` |
+
+De RF-UI-02 sigue sin verse la confianza de cada **acorde** en la línea de tiempo.
+
+### Respiraciones: 200 fragmentos de 20 cantantes (M4Singer), con el código del plugin
+| | Respiraciones reconocidas (tramas / energía) | Consonantes tomadas por aire (tramas / energía) |
+|---|---|---|
+| Pista | 93 % / 85 % | 14 % / 1,4 % |
+| LIVE | 86 % / 75 % | 27 % / 5,3 % |
+
+Los umbrales se eligieron con estos mismos fragmentos: con otras voces puede acertar algo menos.
+
+### Confianza de las notas: 40 canciones de Vocadito, 2.206 notas
+| Confianza | Notas | Bien reconocidas |
+|---|---|---|
+| menos de 30 % | 178 | 17 % |
+| 30–60 % | 296 | 43 % |
+| 60–80 % | 355 | 70 % |
+| 80–90 % | 339 | 92 % |
+| más de 90 % | 1.038 | 95 % |
+
+Marca como dudosas el 21 % de las notas, y ahí están el 63 % de las equivocadas. La tabla usa las canciones del ajuste; en canciones apartadas, el área bajo la curva es 0,854.
+
+## Auditoría
+| Prueba | Resultado |
+|---|---|
+| Batería de host | BATERIA |
+| Sonido con lo nuevo sin tocar, frente a la 0.13.1 (3 voces reales; LIVE, Pista y Pista retocada) | HUELLA |
+| AddressSanitizer, batería completa | ningún error de memoria. Cinco comprobaciones de tiempo no se cumplen, como es normal: va unas diez veces más lento |
+| Dos horas seguidas en LIVE | salida siempre válida, 0 reservas en el audio, 13,9 a 14,5 MB. Velocidad: VELOCIDAD |
+| Dos horas seguidas en Pista | salida siempre válida, 0 reservas en el audio, 140,0 a 140,4 MB (antes de corregir la memoria de la captura) |
+| CPU con 4 voces en LIVE | CPU |
+| Memoria en Pista (RNF-12: 150 MB) | 28 MB con 16 s de voz; 121 MB mientras captura |
+| Crear el plugin (RNF-13: 1 s) | 8 a 25 ms |
+
+**Las dos horas son de sesión, no de reloj:** el programa de prueba procesa 120 minutos de audio más deprisa que en directo (unos 11 minutos), con bloques de 32 a 2.048 muestras, transporte, saltos, MIDI, todos los controles al azar, guardar y abrir, ventana y capturas. No equivale a dos horas dentro de un DAW. Los cambios de frecuencia de muestreo se prueban aparte.
+
+### Lo que no se ha podido hacer
+- **RTSan** no existe para Windows. En su lugar: contador de reservas en el hilo de audio y revisión de los cerrojos del código. El audio solo hace intentos que no esperan.
+- **pluginval:** no está en el PC, y descargarlo necesita el permiso del usuario (D-046).
+- Otros DAW y macOS.
+
+## Fallos encontrados y corregidos
+1. **Una voz podía perderse** al quitarla y recuperarla al instante, o al abrir otra mientras se cargaba la anterior. Salió una vez, con el PC cargado, y la prueba reforzada lo repetía siempre. Ahora, 40 repeticiones en 14 procesos a la vez salen bien.
+2. **Exportar podía empezar antes de tiempo** con el PC muy cargado: la espera miraba el reloj. Ahora espera a que el cálculo confirme que ha terminado.
+3. **La captura no devolvía su memoria:** reservaba 10 minutos y se los quedaba. De 134 a 28 MB con 16 s de voz.
+4. **El programa independiente no iba en el instalador** (D-098).
+
+## Queda abierto
+- KI-027: el programa independiente puede tardar 10 o más segundos en abrirse la primera vez.

@@ -58,6 +58,8 @@ No se ha probado «Guardar como…» de los presets en Live, ni la 0.13.0 con MA
 | Mismas alternativas, guardar, reabrir y exportar | H1, H3 y H4 idénticas; H2, idéntica salvo la frase de Sol (otra fase, mismo timbre a 0,01 dB) y un resto a −72 dB en la siguiente |
 
 ## Sin hacer
+(La primera línea y la auditoría se hicieron en la 0.14.0: `ETAPA12_AUDITORIA.md`.)
+
 - Confianza de cada nota en el editor (RF-UI-02), consonantes por voz (RF-VOC-06), archivo de referencia en el Standalone (RF-HOST-06) y avanzar los acordes a mano sin transporte (RF-PRG-05).
 - Comparar 2–3 distribuciones de ventana (D-091).
 - Auditoría: sesión de 2 horas, ASan, RTSan y pluginval.

@@ -1,6 +1,6 @@
 """Construye la guía en PDF:  python docs/manual/construir.py [--revisar <carpeta absoluta>]
 
-Fuentes: guia.html, estilo.css y capturas/ (VcHostTests --snapshot, --snapshot-pista, --snapshot-notas, --snapshot-acordes, --snapshot-mapa y --snapshot-alternativas).
+Fuentes: guia.html, estilo.css y capturas/ (VcHostTests --snapshot, --snapshot-pista, --snapshot-notas, --snapshot-acordes, --snapshot-mapa, --snapshot-alternativas y --snapshot-base).
 Las marcas numeradas (<!--MARCAS id:n ...-->) se colocan sobre su control con el mapa de abajo: src/ui/PluginEditor.cpp, resized().
 Necesita Google Chrome y PyMuPDF. Mismo método que las de WAVIDI. El PDF va dentro del plugin: lo abre el botón ?."""
 import html, re, subprocess, sys

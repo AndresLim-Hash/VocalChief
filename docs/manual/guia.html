@@ -29,6 +29,12 @@
 <!--MARCAS modo:1:i voz:2:200,14 conexiones:3:i h1modo:4:i h1intervalo:5:i h1nivel:6:i live:7:152,11 acordes:8:148,11 tonalidad:9:i tesitura:10:i salida:11:i sonido:12:-12,12 ayuda:13:14,37-->
 <figcaption>1 Modo · 2 Lo que oye de tu voz · 3 Lo que llega del DAW · 4 Modo de cada voz · 5 Su intervalo, o el estilo · 6 Nivel y pan · 7 Seguir la tonalidad de Live · 8 Acordes · 9 Tonalidad · 10 Tesitura · 11 Salida · 12 Cómo suenan · 13 Ayuda</figcaption></figure>
 
+<h3 style="break-before:page">Sin DAW: la versión independiente</h3>
+<p>Abre <strong>VocalChief</strong> desde el menú Inicio, y en <span class="ctl">Options</span> elige tu micrófono y tus auriculares, también por ASIO. La entrada empieza en silencio para que no haya pitidos: se enciende en el aviso de arriba.</p>
+<figure class="media"><img src="capturas/base.png" alt="La ventana Base"><figcaption>Pulsa sobre la onda para saltar a ese punto.</figcaption></figure>
+<p>Con <span class="ctl">Base</span> eliges un audio de hasta 15 minutos para cantar encima. Hace de canción: pon su <span class="ctl">Tempo</span> y avanzarán los acordes escritos, o elige <span class="ctl">De oído</span> en <span class="ctl">Acordes</span> para que los reconozca. También sirve para capturar en modo Pista.</p>
+<div class="caja atencion"><span class="et">Usa auriculares</span><p>Si la base sale por altavoces, entra por el micrófono y las armonías fallan.</p></div>
+
 <h2 class="cap" id="voces"><span class="n">2</span>Las cuatro voces</h2>
 <table><thead><tr><th>Modo</th><th>Qué canta la voz</th></tr></thead><tbody>
 <tr><td class="m">Diatónico</td><td>El intervalo elegido, contado en la escala: una 3ª es mayor o menor según la nota. Es lo habitual</td></tr>
@@ -37,8 +43,7 @@
 <tr><td class="m">Apagada</td><td>Nada</td></tr>
 </tbody></table>
 <h3>Reparto: que suenen a coro</h3>
-<p>Con <span class="ctl">Reparto</span> en <span class="ctl">Por intervalos</span>, cada voz en Diatónico sigue el suyo. Con un estilo, como <span class="ctl">Pop</span> o <span class="ctl">Soul</span>, se reparten las notas del acorde sin chocar con tu voz: H1 es la más aguda. <span class="ctl">Altura</span> las pone todas por encima o por debajo de ti.</p>
-<p>Acierta más si le das los acordes: capítulo 4. Sin ellos, los deduce de la tonalidad.</p>
+<p>Con <span class="ctl">Reparto</span> en <span class="ctl">Por intervalos</span>, cada voz en Diatónico sigue el suyo. Con un estilo, como <span class="ctl">Pop</span> o <span class="ctl">Soul</span>, se reparten las notas del acorde sin chocar con tu voz: H1 es la más aguda. <span class="ctl">Altura</span> las pone todas por encima o por debajo de ti. Acierta más si le das los acordes: capítulo 4. Sin ellos, los deduce de la tonalidad.</p>
 <h3>Tocar las armonías con MIDI</h3>
 <p>Crea una pista MIDI y envíala a la pista de VocalChief. Con <span class="ctl">Un canal por altura</span> tocas acordes con normalidad: la nota más aguda va a la primera voz en modo MIDI, la siguiente a la segunda, y así. Con <span class="ctl">Canales 1-4</span>, cada canal lleva su voz.</p>
 <h3>Cómo suenan</h3>
@@ -50,15 +55,14 @@
 <tr><td class="m">Consonantes</td><td>Cuánto se oyen las consonantes y el aire en las armonías</td></tr>
 <tr><td class="m">Glide</td><td>Lo que tardan en pasar de una nota a otra</td></tr>
 <tr><td class="m">Natural</td><td>Afinación y timbre propios en cada voz. Actúa con dos o más encendidas</td></tr>
-<tr><td class="m">Alinear lead</td><td>Retrasa tu voz unas milésimas para que suene a la vez que las armonías. Añade latencia; apagado, es 0</td></tr>
+<tr><td class="m">Alinear lead</td><td>Retrasa tu voz para que suene a la vez que las armonías. Añade latencia; apagado, es 0</td></tr>
 </tbody></table>
-<h3>Voces distintas: Carácter</h3>
-<p><span class="ctl">Carácter</span> da a cada armonía su <strong>timbre</strong>, más grande o más pequeño sin cambiar la nota, y su <strong>vibrato</strong>, que entra en las notas largas. Empieza por <span class="ctl">Coro</span>, <span class="ctl">Doble</span> o <span class="ctl">Contraste</span> y ajusta desde ahí.</p>
-<h3>Presets</h3>
-<p>Voces ya preparadas y las que guardes tú, con <span class="ctl">Guardar como...</span>. No cambian la tonalidad ni los acordes de la canción.</p>
+<h3>Voces distintas: Carácter y Presets</h3>
+<p><span class="ctl">Carácter</span> da a cada armonía su <strong>timbre</strong>, más grande o más pequeño sin cambiar la nota, y su <strong>vibrato</strong>, que entra en las notas largas. Empieza por <span class="ctl">Coro</span>, <span class="ctl">Doble</span> o <span class="ctl">Contraste</span>. Si las eses se amontonan, baja <span class="ctl">Consonantes</span> en dos o tres voces; <span class="ctl">Respiraciones</span> hace lo mismo con el aire.</p>
+<p><span class="ctl">Presets</span> tiene voces ya preparadas y las que guardes tú, con <span class="ctl">Guardar como...</span>. No cambian la tonalidad ni los acordes de la canción.</p>
 <h3>Cada armonía en su pista</h3>
-<p>Con <span class="ctl">Salida</span> en <span class="ctl">STEMS</span>, cada voz tiene su propia salida. En Ableton Live, crea una pista de audio y en <strong>Audio From</strong> elige la pista de VocalChief y debajo H1, H2, H3 o H4. Las que no recoja ninguna pista siguen sonando por la principal.</p>
-<p>Si tu DAW no admite varias salidas, pon VocalChief en cuatro copias de la pista con los mismos ajustes y enciende la <span class="ctl">S</span> de una voz distinta en cada una.</p>
+<p>Con <span class="ctl">Salida</span> en <span class="ctl">STEMS</span>, cada voz tiene su propia salida. En Ableton Live, crea una pista de audio y en <strong>Audio From</strong> elige la de VocalChief y debajo, de H1 a H4. Las que no recoja ninguna pista siguen sonando por la principal.</p>
+<p>Si tu DAW no admite varias salidas, pon VocalChief en cuatro copias de la pista y enciende la <span class="ctl">S</span> de una voz distinta en cada una.</p>
 
 <h2 class="cap" id="masterlink"><span class="n">3</span>Con Ableton Live: MASTER LINK</h2>
 <p class="entradilla">MASTER LINK es un dispositivo de Max for Live que le cuenta a VocalChief la tonalidad y los acordes de tu proyecto.</p>
@@ -91,6 +95,7 @@
 <tr><td class="m">El mejor disponible</td><td>Usa el primero que haya: MIDI, escritos, Live y de oído</td></tr>
 </tbody></table>
 <p>Al escribir, <kbd>C:2</kbd> dura dos pulsos, <kbd>%</kbd> repite lo anterior y <kbd>-</kbd> deja un hueco sin acorde. También valen Lam7 y Sol.</p>
+<p><strong>Sin canción en marcha</strong>, en LIVE, <span class="ctl">Siguiente acorde</span> pasa a mano por los acordes escritos y <span class="ctl">‹</span> vuelve atrás. Con <span class="ctl">Pasar con MIDI o pedal</span>, lo hace cualquier nota o el pedal de sostenido. Al reproducir, vuelve a mandar la canción.</p>
 <div class="caja prueba"><span class="et">Corrige lo que oye</span><p>De oído acierta a menudo en rock y pop, y falla más en jazz y funk. <span class="ctl">Escribir lo recibido</span> lo pasa a texto para que cambies lo que esté mal. <span class="ctl">Buscar tonalidad</span> propone la de la canción.</p></div>
 <div class="caja limite"><span class="et">En modo Pista</span><p>Reproduce la canción una vez para que lleguen el MIDI, Live o el audio. Las armonías se calculan al parar.</p></div>
 
@@ -114,6 +119,7 @@
 <h2 class="cap" id="notas"><span class="n">6</span>Corregir notas</h2>
 <p class="entradilla">En modo Pista, <span class="ctl">Editar notas</span> enseña lo que canta cada voz sobre un teclado.</p>
 <figure><img src="capturas/notas.png" alt="El editor de notas"><figcaption>La armonía H1. De fondo, la voz cantada.</figcaption></figure>
+<p>En <span class="ctl">Voz</span>, las notas en amarillo son <strong>dudosas</strong>: el botón <span class="ctl">Dudosas</span> va de una a otra, y abajo pone lo segura que es cada una. Escúchalas antes de cambiarlas: de cada tres marcadas, una suele estar bien, y algún error se queda sin marcar.</p>
 <table><thead><tr><th>Para…</th><th>Haz esto</th></tr></thead><tbody>
 <tr><td class="m">Corregir una nota mal reconocida</td><td>En <span class="ctl">Voz</span>. Cambia en todas las armonías</td></tr>
 <tr><td class="m">Cambiar una sola armonía</td><td>En <span class="ctl">H1</span> a <span class="ctl">H4</span></td></tr>
@@ -162,7 +168,7 @@
 <table><tbody>
 <tr><td class="m">VST3</td><td>Archivos comunes\VST3\Blackpanda</td></tr>
 <tr><td class="m">CLAP</td><td>Archivos comunes\CLAP\Blackpanda</td></tr>
-<tr><td class="m">Guía y MASTER LINK</td><td>Archivos de programa\Blackpanda\VocalChief</td></tr>
+<tr><td class="m">Programa sin DAW, guía y MASTER LINK</td><td>Archivos de programa\Blackpanda\VocalChief</td></tr>
 <tr><td class="m">MASTER LINK en Live</td><td>Tu User Library. Al desinstalar se queda, porque lo comparten varios plugins</td></tr>
 </tbody></table>
 </body></html>

@@ -378,10 +378,13 @@ void TrackMode::clear()
     {
         const juce::ScopedLock sl (inputLock);
         clearRequested = true;
+        ++clears;
+        blobToLoad.reset(); // lo que estuviera por abrir tampoco se quiere ya
+        fileToLoad = juce::File();
         ++pending;
+        cancel = true; // con el cerrojo: solo corta lo que ya estaba en marcha, nunca lo que se pida después
     }
     trouble = 0;
-    cancel = true;
     notify();
 }
 
@@ -1001,7 +1004,7 @@ void TrackMode::restore (const void* data, size_t size)
     }
     if (valid)
     {
-        blobToLoad = std::make_unique<juce::MemoryBlock> (data, size);
+        blobToLoad = std::make_shared<const juce::MemoryBlock> (data, size);
         clearRequested = false;
         ++pending;
     }
@@ -1009,6 +1012,7 @@ void TrackMode::restore (const void* data, size_t size)
     {
         blobToLoad.reset();
         clearRequested = true;
+        ++clears;
         ++pending;
     }
     notify();
@@ -1036,7 +1040,7 @@ void TrackMode::run()
         cancel = false;
         if (threadShouldExit())
             break;
-        const int asked = pending.load();
+        const int asked = pending.load(), ticket = waiting.load();
         const bool worked = takeInput();
         if (asked > 0 && ! cancel.load())
             pending -= asked;
@@ -1051,6 +1055,7 @@ void TrackMode::run()
             renderVoices (s);
         else if (hasSource.load() && ! stale)
             stage = (int) Status::Ready;
+        if (! stale && pending.load() == 0) answered = ticket; // una vuelta entera, empezada después de preguntar, sin nada que hacer
         seen = s;
 
         // Lo que el audio ya no usa se libera aquí.
@@ -1074,16 +1079,20 @@ bool TrackMode::takeInput()
             std::swap (taken, capture);
         }
     }
-    std::unique_ptr<juce::MemoryBlock> blob;
+    std::shared_ptr<const juce::MemoryBlock> blob;
+    int cleared;
     juce::File file;
     double wanted;
     bool remove;
     {
         const juce::ScopedLock sl (inputLock);
-        if (blobToLoad != nullptr) blob = std::make_unique<juce::MemoryBlock> (*blobToLoad);
+        cancel = false;
+        if (threadShouldExit()) cancel = true;
+        blob = blobToLoad;
         std::swap (file, fileToLoad);
         wanted = std::exchange (startWanted, -1.0);
         remove = clearRequested;
+        cleared = clears;
     }
 
     if (remove)
@@ -1101,7 +1110,7 @@ bool TrackMode::takeInput()
         tones = {};
         past.clear();
         future.clear();
-        clearRequested = false;
+        if (clears == cleared) clearRequested = false; // si no, han vuelto a pedirlo entretanto
         changed = true;
     }
     if (blob != nullptr)
@@ -1138,7 +1147,7 @@ bool TrackMode::takeInput()
                 tones = {};
                 storedNotes = notesIn (blob->getData(), blob->getSize());
             }
-            blobToLoad.reset();
+            if (blobToLoad == blob) blobToLoad.reset(); // si ha llegado otra mientras, queda para la vuelta siguiente
         }
         if (ok) useSource (std::move (s), h.start, false);
         else { trouble = (int) Problem::BadFile; stage = (int) (hasSource.load() ? Status::Ready : Status::Empty); }
@@ -1202,6 +1211,7 @@ bool TrackMode::takeInput()
 void TrackMode::useSource (Source&& s, double at, bool isNew)
 {
     source = std::move (s);
+    source.x.shrink_to_fit(); // la captura reserva 10 minutos (115 MB): se queda solo lo cantado
     start = at;
     auto o = std::make_shared<Overview>();
     o->start = at;
@@ -1593,10 +1603,13 @@ bool TrackMode::upToDate() const
 bool TrackMode::waitUntilReady (int milliseconds) const
 {
     const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) milliseconds;
-    // Dos lecturas separadas: un cambio de ajustes tarda una vuelta del hilo en notarse.
+    // El hilo tiene que haber dado una vuelta entera desde ahora, por cargado que vaya el equipo, y después seguir al día un rato:
+    // un cambio de ajustes tarda en notarse.
+    const int ticket = ++waiting;
+    notify();
     for (int good = 0; juce::Time::getMillisecondCounter() < end;)
     {
-        good = upToDate() ? good + 1 : 0;
+        good = answered.load() - ticket >= 0 && upToDate() ? good + 1 : 0;
         if (good >= 35)
             return true;
         juce::Thread::sleep (5);

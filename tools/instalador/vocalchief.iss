@@ -51,6 +51,8 @@ es.CompVst3=Plugin VST3 (Ableton Live, Cubase, Studio One, FL Studio...)
 en.CompVst3=VST3 plugin (Ableton Live, Cubase, Studio One, FL Studio...)
 es.CompClap=Plugin CLAP (Bitwig, REAPER, FL Studio...)
 en.CompClap=CLAP plugin (Bitwig, REAPER, FL Studio...)
+es.CompApp=VocalChief sin DAW (programa independiente)
+en.CompApp=VocalChief without a DAW (standalone program)
 es.CompManual=Guía (PDF)
 en.CompManual=Guide (PDF, in Spanish)
 es.TypeFull=Instalación completa
@@ -75,6 +77,7 @@ Name: "custom"; Description: "{cm:TypeCustom}"; Flags: iscustom
 [Components]
 Name: "vst3"; Description: "{cm:CompVst3}"; Types: full custom
 Name: "clap"; Description: "{cm:CompClap}"; Types: full
+Name: "app"; Description: "{cm:CompApp}"; Types: full
 Name: "manual"; Description: "{cm:CompManual}"; Types: full
 
 [InstallDelete]
@@ -86,11 +89,13 @@ Type: files; Name: "{code:Comun}\CLAP\Blackpanda\VocalChief.clap"; Components: c
 [Files]
 Source: "{#Origen}\VST3\VocalChief.vst3\*"; DestDir: "{code:Comun}\VST3\Blackpanda\VocalChief.vst3"; Components: vst3; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Origen}\CLAP\VocalChief.clap"; DestDir: "{code:Comun}\CLAP\Blackpanda"; Components: clap; Flags: ignoreversion
+Source: "{#Origen}\App\VocalChief.exe"; DestDir: "{app}"; Components: app; Flags: ignoreversion
 Source: "{#Origen}\Manual\*.pdf"; DestDir: "{app}\Manual"; Components: manual; Flags: ignoreversion
 Source: "{#Origen}\licencia.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "vocalchief.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
+Name: "{group}\VocalChief"; Filename: "{app}\VocalChief.exe"; Components: app; Check: not EnPrueba
 Name: "{group}\VocalChief · Guía"; Filename: "{app}\Manual\VocalChief-Guia.pdf"; Components: manual; Check: not EnPrueba
 Name: "{group}\{cm:UninstallProgram,VocalChief}"; Filename: "{uninstallexe}"; IconFilename: "{app}\vocalchief.ico"; Check: not EnPrueba
 

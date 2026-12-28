@@ -236,8 +236,9 @@ private:
 
     mutable juce::CriticalSection inputLock;           // peticiones y lo guardado: nunca desde el audio
     juce::File fileToLoad;
-    std::unique_ptr<juce::MemoryBlock> blobToLoad;
+    std::shared_ptr<const juce::MemoryBlock> blobToLoad;
     bool clearRequested = false;
+    int clears = 0; // veces que se ha pedido quitar la voz
     double startWanted = -1.0, savedStart = 0.0;
     std::shared_ptr<const juce::MemoryBlock> savedAudio;
     std::shared_ptr<const Overview> view;
@@ -256,6 +257,8 @@ private:
 
     std::atomic<int> stage { (int) Status::Empty }, trouble { 0 };
     std::atomic<int> pending { 0 };                    // peticiones sin atender
+    mutable std::atomic<int> waiting { 0 };            // turnos de waitUntilReady() y último que el hilo ha atendido
+    std::atomic<int> answered { 0 };
     std::atomic<bool> hasSource { false }, cancel { false }, changed { false }, differs { false };
 
     std::atomic<Rendered*> current { nullptr }, inUse { nullptr };

@@ -158,6 +158,13 @@ add_executable(VcPocNoise tests/poc/PocNoise.cpp)
 target_link_libraries(VcPocNoise PRIVATE vc_core)
 target_compile_options(VcPocNoise PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /D_CRT_SECURE_NO_WARNINGS>)
 
+# Programa independiente: tiempos de los sistemas de audio.
+juce_add_console_app(VcPocDevices PRODUCT_NAME "VcPocDevices")
+target_sources(VcPocDevices PRIVATE tests/poc/PocDevices.cpp)
+target_compile_definitions(VcPocDevices PRIVATE JUCE_ASIO=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(VcPocDevices PRIVATE juce::juce_audio_devices juce::juce_recommended_config_flags)
+target_compile_options(VcPocDevices PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+
 # PoC-7: HQ de la PoC-4 sobre los mismos fragmentos que CLONE (tools/ml/compare_clone.py).
 add_executable(VcHqRender tests/poc/HqRender.cpp)
 target_link_libraries(VcHqRender PRIVATE vc_core)

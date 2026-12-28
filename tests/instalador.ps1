@@ -20,6 +20,7 @@ $c = Instala 'primera.txt'
 Ok ($c -eq 0 -and (Version $puesto) -like "$nueva*") "instala el VST3 $(Version $puesto)"
 Ok (-not (Test-Path "$Carpeta\VST3\VocalChief.vst3") -and (Version "$Carpeta\copia_anterior\VocalChief.vst3") -eq $viejo) "retira la $viejo de la raiz, y la guarda antes"
 Ok ((Test-Path "$Carpeta\CLAP\Blackpanda\VocalChief.clap") -and (Get-Item "$app\Manual\VocalChief-Guia.pdf").Length -gt 100000 -and (Get-Item "$puesto\Contents\Resources\VocalChief-Guia.pdf").Length -gt 100000) 'pone el CLAP, y la guia fuera y dentro del plugin'
+Ok ((Get-Item "$app\VocalChief.exe").VersionInfo.FileVersion -like "$nueva*") 'pone el programa independiente, junto a la guia'
 $link = "$Carpeta\User Library\Presets\MIDI Effects\Max MIDI Effect\MASTER LINK.amxd"; $bueno = (Get-FileHash "$raiz\tools\instalador\master_link\MASTER LINK.amxd").Hash
 Ok ((Get-FileHash $link).Hash -eq $bueno -and (Get-FileHash "$app\MASTER LINK\MASTER LINK.amxd").Hash -eq $bueno -and (Test-Path "$app\MASTER LINK\LEEME.txt")) 'pone MASTER LINK en la biblioteca de Live y en su carpeta'
 Set-Content $link 'uno mas viejo'; (Get-Item $link).LastWriteTime = [datetime] '2026-01-01'

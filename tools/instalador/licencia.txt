@@ -3,6 +3,7 @@ Uso privado y no comercial. No lo distribuyas.
 
 QUÉ INSTALA
 - VocalChief en VST3 y, si quieres, en CLAP.
+- VocalChief sin DAW: el mismo programa, para cantar sin abrir otro.
 - Su guía en PDF.
 - MASTER LINK, un dispositivo de Max for Live con el que VocalChief sigue la tonalidad y los acordes de Ableton Live. Queda en tu User Library, donde lo comparten otros plugins Blackpanda.
 
@@ -12,6 +13,7 @@ SOFTWARE DE TERCEROS
 - JUCE 9.0.4 (© Raw Material Software Limited): AGPLv3 o licencia comercial. https://juce.com
 - clap-juce-extensions: licencia MIT. https://github.com/free-audio/clap-juce-extensions
 - Signalsmith Stretch 1.4.0 (© 2022 Geraint Luff / Signalsmith Audio Ltd.) y Signalsmith Linear 0.6.4 (© 2025 Signalsmith Audio): licencia MIT.
+- Steinberg ASIO SDK (© Steinberg Media Technologies GmbH), incluido en JUCE: licencia de Steinberg o GPLv3. Lo usa el programa sin DAW. ASIO es una marca registrada de Steinberg Media Technologies GmbH.
 
 LICENCIA MIT
 
