@@ -2,7 +2,7 @@
 
 ## [0.12.1] 28-12-2026: une la 0.12.0 y la 0.11.1
 - Lleva el reparto de voces y la afinación del proyecto de Live. Las dos versiones salieron en paralelo de la 0.11.0.
-- VcHostTests: 248 comprobaciones.
+- VcHostTests: 248 comprobaciones. Instalada y probada en Ableton Live 12.4.5 el 28-12-2026, en LIVE y en Pista (`docs/poc/ETAPA7_REPARTO.md`).
 - El reparto por estilos pasa a ser la D-086: la D-085 es la afinación del proyecto.
 
 ## [0.12.0] 28-12-2026: reparto de voces por estilos (Etapa 7, D-086)

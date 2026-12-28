@@ -37,6 +37,20 @@ La primera vez se calculaba con el audio original y, al reabrir, con el de 24 bi
 ## Escucha a ciegas
 `poc_audio/ESCUCHAR_P13.html`: seis voces con piano, y tres versiones de cada una: por intervalos, Natural y Pop. Criterio: Natural y Pop se valoran igual o mejor que por intervalos en la mayoría de las voces.
 
+## Prueba en Ableton Live 12.4.5 (0.12.1, 28-12-2026)
+Proyectos propios en `data/ableton_prueba/reparto/` (fuera de git): 16 s de notas sintéticas y 15 s de voz real, acordes escritos, cuatro voces en Diatónico, en STEMS y a 48 kHz.
+
+| Prueba | Resultado |
+|---|---|
+| LIVE, estilo Close exportado por pistas | 8 de 8 acordes: notas del acorde, en orden, sin choques, a 2 cents o menos |
+| LIVE, cambiar de estilo y de altura en marcha | cambia al momento; «Por encima» se cumple |
+| Pista, abrir una voz capturada con la 0.6 | conserva la voz y sus 44 notas |
+| Pista, estilo Pop exportado | 8 de 8 acordes, a 2 cents o menos; la nota fijada a mano se respeta |
+| Guardar, cerrar, reabrir y exportar sin reproducir | H2 a H4, idénticas; H1, que tenía un retoque, mismo nivel (0,00 dB) y mismas notas, con otra fase |
+
+En Pista, los acordes escritos no se aplican hasta reproducir la canción una vez si el proyecto no tenía guardado el tempo; hasta entonces se deducen de la tonalidad.
+La voz real se ha medido solo en nivel y en presencia de altura, no de oído.
+
 ## Límites
 - El reparto no tiene en cuenta las notas fijadas a mano ni las voces a intervalo fijo o por MIDI: pueden chocar con ellas.
 - Si se mueve una nota en el tiempo, su acorde sigue siendo el de donde se cantó.
