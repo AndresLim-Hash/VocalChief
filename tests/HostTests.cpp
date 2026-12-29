@@ -2849,6 +2849,43 @@ void testChordsBeforePlaying()
 }
 
 /** Pasar a mano por los acordes escritos, con la canción parada (RF-PRG-05). */
+void testPanels()
+{
+    auto p = make (0);
+    set (*p, "arrange", 1.0f); // con reparto, también está el botón de las alternativas
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+    auto& inside = dynamic_cast<VocalChiefWindow&> (*ed).content();
+    const auto press = [&] (const juce::String& start) {
+        for (auto* c : inside.getChildren())
+            if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->isVisible() && b->getButtonText().startsWith (start)) { b->onClick(); return true; }
+        return false;
+    };
+    // Lo que asoma: lo que esté por delante del panel abierto y encima de él, salvo su «Volver».
+    const auto showing = [&] {
+        juce::String s;
+        int panel = -1;
+        for (int i = 0; i < inside.getNumChildComponents(); ++i)
+            if (auto* c = inside.getChildComponent (i); c->isVisible() && c->getWidth() * c->getHeight() > 300000) panel = i;
+        if (panel < 0) return juce::String ("sin panel");
+        for (int i = panel + 1; i < inside.getNumChildComponents(); ++i)
+            if (auto* c = inside.getChildComponent (i); c->isVisible() && c->getBounds().intersects (inside.getChildComponent (panel)->getBounds()))
+                if (auto* b = dynamic_cast<juce::TextButton*> (c); b == nullptr || b->getButtonText() != "Volver")
+                    s << (b != nullptr ? b->getButtonText() : c->getName()) << " ";
+        return s;
+    };
+    const juce::String names[] = { "Acordes", "Alternativas", "Carácter"_u };
+    juce::String bad;
+    for (const auto& first : names)
+        for (const auto& second : names)
+            for (const auto& n : { first, second })
+            {
+                if (! press (n)) bad << "falta " << n << "; ";
+                if (const auto s = showing(); s.isNotEmpty()) bad << first << " > " << second << ": " << s << "; ";
+                press ("Volver");
+            }
+    check (bad.isEmpty(), "Ventana: al abrir un panel tras otro no asoma ningún botón de detrás "_u + bad);
+}
+
 void testHandSteps()
 {
     auto p = make (0);
@@ -3782,7 +3819,7 @@ int main (int argc, char** argv)
     const int part = argc > 2 && juce::String (argv[1]) == "--part" ? juce::String (argv[2]).getIntValue() : -1;
     const std::vector<std::vector<void (*)()>> parts {
         { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems, testClicks, testBypass,
-          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks, testOptionsLive, testCharacter, testPresets, testCharacterTrack, testReopenPatched, testChordsBeforePlaying, testHandSteps, testNoises, testConfidence, testReference },
+          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks, testOptionsLive, testCharacter, testPresets, testCharacterTrack, testReopenPatched, testChordsBeforePlaying, testPanels, testHandSteps, testNoises, testConfidence, testReference },
         { testOptionsTrack, testArrangeTrack, testHarmonyTrack, testTrackMode, testTrackPlugin, testTrackState, testNoteEditing, testNoteTiming },
         { testTrackFile, testCpu } };
     for (int i = 0; i < (int) parts.size(); ++i)

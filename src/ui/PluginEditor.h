@@ -60,6 +60,7 @@ private:
     void presetsMenu();
     void savePreset();
     void closePanels();
+    static void raise (juce::Component& panel, juce::Component* button);
     bool panelOpen() const { return chords.isVisible() || options.isVisible() || character.isVisible() || base.isVisible(); }
     std::vector<Guide::Step> steps (Topic);
 

@@ -139,12 +139,19 @@ void VocalChiefEditor::closePanels()
     base.setVisible (false);
 }
 
+/** El panel tapa todo lo demás, también el botón que se quedó delante al cerrar otro; encima, solo el suyo. */
+void VocalChiefEditor::raise (juce::Component& panel, juce::Component* button)
+{
+    panel.toFront (false);
+    if (button != nullptr) button->toFront (false);
+}
+
 void VocalChiefEditor::showCharacter (bool on)
 {
     if (on) closePanels();
     character.setVisible (on);
     resized();
-    if (on) characterButton.toFront (false);
+    if (on) raise (character, &characterButton);
     guide.toFront (false);
     timerCallback();
 }
@@ -154,7 +161,7 @@ void VocalChiefEditor::showReference (bool on)
     if (on) closePanels();
     base.setVisible (on);
     resized();
-    if (on) baseButton.toFront (false);
+    if (on) raise (base, &baseButton);
     guide.toFront (false);
     timerCallback();
 }
@@ -164,7 +171,7 @@ void VocalChiefEditor::showChords (bool on)
     if (on) closePanels();
     chords.setVisible (on);
     resized();
-    if (on) chordsButton.toFront (false);
+    if (on) raise (chords, &chordsButton);
     guide.toFront (false);
     timerCallback();
 }
@@ -174,7 +181,7 @@ void VocalChiefEditor::showOptions (bool on)
     if (on) closePanels();
     options.setVisible (on);
     resized();
-    if (on) optionsButton.toFront (false);
+    if (on) raise (options, &optionsButton);
     guide.toFront (false);
     timerCallback();
 }
@@ -189,6 +196,8 @@ void VocalChiefEditor::showNotes (bool on)
     noteEditor.setVisible (on);
     if (on)
     {
+        raise (noteEditor, nullptr);
+        guide.toFront (false);
         noteEditor.refresh();
         noteEditor.grabKeyboardFocus();
     }
