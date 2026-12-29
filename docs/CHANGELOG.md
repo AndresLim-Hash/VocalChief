@@ -1,5 +1,9 @@
 # Changelog
 
+## Próxima versión (sin instalar)
+- Los interruptores (mute, solo, «Alinear lead»…) enseñan solo encendido o apagado, aunque el programa de música les mande un valor intermedio (KI-029). El sonido y los proyectos guardados no cambian.
+- VcHostTests: 308 comprobaciones, 0 fallos. pluginval: niveles 5 y 10, bien.
+
 ## [0.14.1] 29-12-2026
 - Corregido: tras abrir y cerrar «Acordes», «Alternativas A-D» o «Base», su botón asomaba encima de los demás paneles (KI-028).
 - 306 pruebas, 0 fallos. Instalador probado aislado. Instalada y comprobada en Ableton Live 12 el mismo día.

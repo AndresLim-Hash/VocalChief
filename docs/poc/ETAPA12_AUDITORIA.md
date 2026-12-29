@@ -65,6 +65,8 @@ pluginval 1.0.4, de la página oficial de Tracktion, con permiso del usuario.
 
 En todas las pasadas, sin cierres inesperados y sin fallos en audio, ventana, automatización, hilos, buses ni valores al azar. Los 36 avisos son de interruptores (y «Modo», que tiene dos opciones): el valor intermedio que mete la prueba no vuelve exacto, pero el interruptor queda en la misma posición en los 36.
 
+**Tras corregir KI-029** (compilación del 29-12-2026, sin instalar): niveles 5 y 10, SUCCESS. Con las mismas tres semillas, de 36 avisos a 2: una pasada termina bien y dos avisan solo de «Modo», por cómo compara pluginval el primer parámetro (KI-029). Batería de host: 308 bien, 0 fallos.
+
 No se ha pasado el «vst3 validator» de Steinberg (pluginval lo salta si no se le indica dónde está), ni el CLAP, que pluginval no admite.
 
 ## Fallos encontrados y corregidos

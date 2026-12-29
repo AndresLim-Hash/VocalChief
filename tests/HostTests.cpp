@@ -2240,6 +2240,34 @@ void testNoAllocations()
     check (allocs == 0, "Ninguna reserva de memoria en processBlock (2000 bloques; voz, ruido, MIDI, modos, tesituras, STEMS): " + juce::String (allocs));
 }
 
+// KI-029: un interruptor que recibe un valor intermedio (pluginval, automatización) enseña y recupera solo 0 o 1.
+void testSwitches()
+{
+    auto p = make (0);
+    int switches = 0;
+    bool snapped = true, restored = true;
+    for (auto* param : p->getParameters())
+    {
+        if (! param->isBoolean()) continue;
+        ++switches;
+        for (const float on : { 0.0f, 1.0f })
+        {
+            param->setValueNotifyingHost (on);
+            juce::MemoryBlock mb;
+            p->getStateInformation (mb);
+            for (const float x : { 0.18f, 0.42f, 0.58f, 0.93f })
+            {
+                param->setValueNotifyingHost (x);
+                snapped = snapped && juce::exactlyEqual (param->getValue(), x < 0.5f ? 0.0f : 1.0f);
+                p->setStateInformation (mb.getData(), (int) mb.getSize());
+                restored = restored && juce::exactlyEqual (param->getValue(), on);
+            }
+        }
+    }
+    check (switches == 13 && snapped, "Los interruptores enseñan solo 0 o 1 aunque reciban valores intermedios ("_u + juce::String (switches) + ")");
+    check (restored, "Los interruptores recuperan el valor exacto al abrir un estado"_u);
+}
+
 void testState()
 {
     auto a = make (0);
@@ -3819,7 +3847,7 @@ int main (int argc, char** argv)
     const int part = argc > 2 && juce::String (argv[1]) == "--part" ? juce::String (argv[2]).getIntValue() : -1;
     const std::vector<std::vector<void (*)()>> parts {
         { testLayouts, testLeadIntact, testLatency, testLatencyOnlyWhenStopped, testAnalysis, testVoiceModes, testConsonants, testStems, testClicks, testBypass,
-          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks, testOptionsLive, testCharacter, testPresets, testCharacterTrack, testReopenPatched, testChordsBeforePlaying, testPanels, testHandSteps, testNoises, testConfidence, testReference },
+          testNatural, testRunsAndClarity, testChunking, testRates, testMasterLink, testTuning, testLiveChords, testHarmonyCore, testHarmonyLive, testArrangeLimits, testArrangeLive, testHelp, testNoAllocations, testState, testOddBlocks, testOptionsLive, testCharacter, testPresets, testCharacterTrack, testReopenPatched, testChordsBeforePlaying, testPanels, testHandSteps, testNoises, testConfidence, testReference, testSwitches },
         { testOptionsTrack, testArrangeTrack, testHarmonyTrack, testTrackMode, testTrackPlugin, testTrackState, testNoteEditing, testNoteTiming },
         { testTrackFile, testCpu } };
     for (int i = 0; i < (int) parts.size(); ++i)

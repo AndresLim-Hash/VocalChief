@@ -16,6 +16,13 @@ juce::StringArray degreeNames()
     return names;
 }
 
+// JUCE guarda tal cual el valor que recibe un interruptor (0,42) y así lo enseña. Aquí, solo 0 o 1 (KI-029).
+struct Switch final : juce::AudioParameterBool
+{
+    using juce::AudioParameterBool::AudioParameterBool;
+    float getValue() const override { return get() ? 1.0f : 0.0f; }
+};
+
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
     using namespace juce;
@@ -30,21 +37,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     choice ("mode", "Modo", { "LIVE", "Pista" }, 0);
     choice ("outputMode", "Salida", { "MIX", "STEMS" }, 0);
     choice ("register", "Tesitura", { "Grave", "Media", "Aguda" }, 1);
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "alignLead", 1 }, "Alinear lead", false));
+    layout.add (std::make_unique<Switch> (ParameterID { "alignLead", 1 }, "Alinear lead", false));
     real ("leadLevel", "Nivel lead", -60.0f, 6.0f, 0.1f, 0.0f, "dB");
     real ("gate", "Puerta", -70.0f, -30.0f, 1.0f, -50.0f, "dB");
     real ("consonants", "Consonantes", 0.0f, 100.0f, 1.0f, 70.0f, "%");
     real ("natural", "Natural", 0.0f, 100.0f, 1.0f, 100.0f, "%");
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "trackLead", 1 }, "Pista: incluir la voz original", false));
+    layout.add (std::make_unique<Switch> (ParameterID { "trackLead", 1 }, "Pista: incluir la voz original", false));
     real ("hardness", u8 ("Pista: afinación dura"), 0.0f, 100.0f, 1.0f, 0.0f, "%");
     real ("variation", u8 ("Pista: variación propia"), 0.0f, 100.0f, 1.0f, 0.0f, "%");
     real ("glide", "Glide", 0.0f, 300.0f, 1.0f, 30.0f, "ms");
     choice ("key", "Tonalidad", { "Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Lab", "La", "Sib", "Si" }, 0);
     choice ("scale", "Escala", { "Mayor", "Menor" }, 0);
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "keyFromLive", 1 }, "Tonalidad de Live", false));
+    layout.add (std::make_unique<Switch> (ParameterID { "keyFromLive", 1 }, "Tonalidad de Live", false));
     choice ("chords", "Acordes", { "Sin acordes", u8 ("El mejor disponible"), "Escritos", "MIDI", "De Live (MASTER LINK)", u8 ("De oído (sidechain)") }, 0);
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "chordLatch", 1 }, "Mantener el acorde MIDI", true));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "stepByMidi", 1 }, "Pasar de acorde con MIDI", false));
+    layout.add (std::make_unique<Switch> (ParameterID { "chordLatch", 1 }, "Mantener el acorde MIDI", true));
+    layout.add (std::make_unique<Switch> (ParameterID { "stepByMidi", 1 }, "Pasar de acorde con MIDI", false));
     choice ("arrange", "Reparto", { "Por intervalos", "Natural", "Pop", "R&B", "Soul", "Close", "Open", "Counterpoint", u8 ("Electrónico") }, 0);
     choice ("arrangeHeight", "Reparto: altura", { u8 ("Según el estilo"), "Por encima", "Por debajo" }, 0);
     real ("harmonyLevel", u8 ("Nivel armonías"), -60.0f, 6.0f, 0.1f, 0.0f, "dB");
@@ -65,8 +72,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         real (id + "Vibrato", name + "vibrato", 0.0f, 100.0f, 1.0f, 0.0f, "%");
         real (id + "Consonants", name + "consonantes", 0.0f, 100.0f, 1.0f, 100.0f, "%");
         real (id + "Breaths", name + "respiraciones", 0.0f, 100.0f, 1.0f, 100.0f, "%");
-        layout.add (std::make_unique<AudioParameterBool> (ParameterID { id + "Mute", 1 }, name + "mute", false));
-        layout.add (std::make_unique<AudioParameterBool> (ParameterID { id + "Solo", 1 }, name + "solo", false));
+        layout.add (std::make_unique<Switch> (ParameterID { id + "Mute", 1 }, name + "mute", false));
+        layout.add (std::make_unique<Switch> (ParameterID { id + "Solo", 1 }, name + "solo", false));
     }
     return layout;
 }
