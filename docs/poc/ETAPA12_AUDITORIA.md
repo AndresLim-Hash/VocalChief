@@ -61,5 +61,17 @@ Marca como dudosas el 21 % de las notas, y ahí están el 63 % de las equivocada
 3. **La captura no devolvía su memoria:** reservaba 10 minutos y se los quedaba. De 134 a 28 MB con 16 s de voz.
 4. **El programa independiente no iba en el instalador** (D-098).
 
+## En Ableton Live 12 (0.14.0 instalada, 29-12-2026)
+| Qué | Resultado |
+|---|---|
+| Proyecto LIVE hecho con la 0.13.0, exportado con los valores de fábrica en lo nuevo | las 4 armonías, idénticas bit a bit a las de la 0.13.0 |
+| Proyecto de Pista, igual | las 4 armonías, idénticas bit a bit a las de la 0.13.1 (segunda exportación, tras reabrir) |
+| Consonantes de H1 y Respiraciones de H2 a cero | cambian solo H1 (−24 dB de diferencia) y H2 (−33 dB); se conservan al guardar y reabrir |
+| Acordes a mano con la canción parada | Am, F, y «‹» vuelve a Am; al dar al Play manda la canción |
+| Notas dudosas | marca 5 de 44; el botón salta de una a otra (vistas dos: 36 % y 56 %) |
+| Paneles | un botón asomaba encima (KI-028): corregido en la 0.14.1, sin volver a mirarlo en Live |
+
+No se ha probado en Live el paso de acordes con MIDI o pedal, ni el programa independiente instalado, ni ASIO.
+
 ## Queda abierto
 - KI-027: el programa independiente puede tardar 10 o más segundos en abrirse la primera vez.

@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.14.1] 29-12-2026
+- Corregido: tras abrir y cerrar «Acordes», «Alternativas A-D» o «Base», su botón asomaba encima de los demás paneles (KI-028).
+- 306 pruebas, 0 fallos. Instalador probado aislado. Sin instalar.
+
 ## [0.14.0] 28-12-2026: las cuatro funciones que faltaban y auditoría (Etapa 12, D-094 a D-098)
 - **Acordes a mano:** con la canción parada, en LIVE, «Siguiente acorde» y «‹» pasan por los acordes escritos. También con una nota MIDI o el pedal.
 - **Carácter:** Consonantes y Respiraciones de cada armonía, en LIVE y en Pista.
@@ -9,7 +13,7 @@
 - Corregido: con el PC muy cargado, exportar en Pista podía empezar antes de tener las voces.
 - Corregido: tras capturar, Pista se quedaba con 115 MB de más.
 - Con lo nuevo sin tocar, el sonido es idéntico bit a bit al de la 0.13.1 (3 voces reales; LIVE, Pista y Pista con retoques).
-- Medidas y límites de la auditoría en `docs/poc/ETAPA12_AUDITORIA.md`. Sin instalar ni probar en Ableton.
+- Medidas y límites de la auditoría en `docs/poc/ETAPA12_AUDITORIA.md`. Instalada y probada en Ableton Live 12 el 29-12-2026.
 
 ## [0.13.1] 28-12-2026: dos arreglos en Pista
 - **Acordes corridos (KI-025):** con una voz arrastrada y los acordes escritos sin haber reproducido nunca, los acordes ya salen en su sitio, sin esperar al primer Play.
