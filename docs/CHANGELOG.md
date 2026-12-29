@@ -2,7 +2,7 @@
 
 ## [0.14.1] 29-12-2026
 - Corregido: tras abrir y cerrar «Acordes», «Alternativas A-D» o «Base», su botón asomaba encima de los demás paneles (KI-028).
-- 306 pruebas, 0 fallos. Instalador probado aislado. Sin instalar.
+- 306 pruebas, 0 fallos. Instalador probado aislado. Instalada y comprobada en Ableton Live 12 el mismo día.
 
 ## [0.14.0] 28-12-2026: las cuatro funciones que faltaban y auditoría (Etapa 12, D-094 a D-098)
 - **Acordes a mano:** con la canción parada, en LIVE, «Siguiente acorde» y «‹» pasan por los acordes escritos. También con una nota MIDI o el pedal.

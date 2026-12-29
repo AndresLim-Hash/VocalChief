@@ -69,7 +69,7 @@ Marca como dudosas el 21 % de las notas, y ahí están el 63 % de las equivocada
 | Consonantes de H1 y Respiraciones de H2 a cero | cambian solo H1 (−24 dB de diferencia) y H2 (−33 dB); se conservan al guardar y reabrir |
 | Acordes a mano con la canción parada | Am, F, y «‹» vuelve a Am; al dar al Play manda la canción |
 | Notas dudosas | marca 5 de 44; el botón salta de una a otra (vistas dos: 36 % y 56 %) |
-| Paneles | un botón asomaba encima (KI-028): corregido en la 0.14.1, sin volver a mirarlo en Live |
+| Paneles | un botón asomaba encima (KI-028): corregido en la 0.14.1, instalada y comprobada en Live el mismo día |
 
 No se ha probado en Live el paso de acordes con MIDI o pedal, ni el programa independiente instalado, ni ASIO.
 
