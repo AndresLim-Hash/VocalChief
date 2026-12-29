@@ -52,8 +52,20 @@ Marca como dudosas el 21 % de las notas, y ahí están el 63 % de las equivocada
 
 ### Lo que no se ha podido hacer
 - **RTSan** no existe para Windows. En su lugar: contador de reservas en el hilo de audio y revisión de los cerrojos del código. El audio solo hace intentos que no esperan.
-- **pluginval:** no está en el PC, y descargarlo necesita el permiso del usuario (D-046).
 - Otros DAW y macOS.
+
+## pluginval (0.14.1 instalada, VST3, 29-12-2026)
+pluginval 1.0.4, de la página oficial de Tracktion, con permiso del usuario.
+
+| Pasada | Resultado |
+|---|---|
+| Nivel 5 (recomendado) | SUCCESS |
+| Nivel 10 (máximo) | SUCCESS |
+| Nivel 10, orden aleatorio, 2 repeticiones, semillas 7919, 15838 y 23757 | FAILURE en las tres: 36 avisos, todos en «Plugin state restoration» (KI-029) |
+
+En todas las pasadas, sin cierres inesperados y sin fallos en audio, ventana, automatización, hilos, buses ni valores al azar. Los 36 avisos son de interruptores (y «Modo», que tiene dos opciones): el valor intermedio que mete la prueba no vuelve exacto, pero el interruptor queda en la misma posición en los 36.
+
+No se ha pasado el «vst3 validator» de Steinberg (pluginval lo salta si no se le indica dónde está), ni el CLAP, que pluginval no admite.
 
 ## Fallos encontrados y corregidos
 1. **Una voz podía perderse** al quitarla y recuperarla al instante, o al abrir otra mientras se cargaba la anterior. Salió una vez, con el PC cargado, y la prueba reforzada lo repetía siempre. Ahora, 40 repeticiones en 14 procesos a la vez salen bien.
