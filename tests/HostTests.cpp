@@ -48,7 +48,7 @@ constexpr bool sanitized = true;
 #else
 constexpr bool sanitized = false;
 #endif
-constexpr int patient (int milliseconds) { return sanitized ? 2400000 : milliseconds; }
+constexpr int patient (int milliseconds) { return sanitized ? 2400000 : std::max (milliseconds, 180000); } // los cálculos van con prioridad baja: con el PC lleno, esperan
 constexpr int longWait = patient (120000);
 
 /** Ciclos que ha gastado este hilo: no cuentan los ratos en que Windows atiende a otros programas. */
@@ -3160,10 +3160,10 @@ bool endurance (double minutes, bool track, int seed)
     juce::MemoryBlock initial;
     p->getStateInformation (initial);
     // Siempre lo mismo: los ajustes del principio y ocho segundos de canción. Lo mejor de tres.
-    const auto probe = [&] {
+    const auto probe = [&] (VocalChiefProcessor& q) {
         juce::MemoryBlock now;
-        p->getStateInformation (now);
-        if (! track) p->setStateInformation (initial.getData(), (int) initial.getSize());
+        q.getStateInformation (now);
+        if (! track) q.setStateInformation (initial.getData(), (int) initial.getSize());
         const bool was = head.playing;
         head.playing = true;
         double best = 1.0e30;
@@ -3172,19 +3172,19 @@ bool endurance (double minutes, bool track, int seed)
             double sum = 0.0;
             for (int pos = 0; pos + 256 <= (int) (8.0 * sr); pos += 256)
             {
-                buf.setSize (channelsFor (*p), 256, false, false, true);
+                buf.setSize (channelsFor (q), 256, false, false, true);
                 buf.clear();
                 head.sample = pos;
-                p->getBusBuffer (buf, true, 0).copyFrom (0, 0, song.data() + pos, 256);
+                q.getBusBuffer (buf, true, 0).copyFrom (0, 0, song.data() + pos, 256);
                 juce::MidiBuffer none;
                 const double c = threadCycles();
-                p->processBlock (buf, none);
+                q.processBlock (buf, none);
                 sum += threadCycles() - c;
             }
             best = std::min (best, sum / (8.0 * sr));
         }
         head.playing = was;
-        if (! track) p->setStateInformation (now.getData(), (int) now.getSize());
+        if (! track) q.setStateInformation (now.getData(), (int) now.getSize());
         return best;
     };
     long long done = 0, at = 0, bad = 0, allocations = 0;
@@ -3246,16 +3246,26 @@ bool endurance (double minutes, bool track, int seed)
         ed.reset();
         if (track) p->track.waitUntilReady (patient (30000));
         juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
-        const double memory = privateMegabytes(), load = probe();
+        const double memory = privateMegabytes(), load = probe (*p);
         std::printf ("  %3d %%  memoria %.1f MB  CPU %.2f %%  ciclos por muestra, a igualdad de ajustes: %.0f\n", 10 * (tenth + 1), memory, 100.0 * busy * sr / (double) (done - from), load);
-        if (tenth == 1) { firstMemory = memory; firstTime = load; }
+        if (tenth == 1) firstMemory = memory;
         lastMemory = memory;
-        lastTime = load;
     }
+    // Contra una instancia recién creada, por turnos: así la carga del PC afecta a las dos por igual.
+    auto fresh = track ? makeTrack (head) : make (0b1111, true);
+    fresh->setPlayHead (&head);
+    if (track) { juce::MemoryBlock s; p->getStateInformation (s); fresh->setStateInformation (s.getData(), (int) s.getSize()); fresh->track.waitUntilReady (longWait); }
+    firstTime = lastTime = 1.0e30;
+    for (int turn = 0; turn < 8; ++turn)
+    {
+        firstTime = std::min (firstTime, probe (*fresh));
+        lastTime = std::min (lastTime, probe (*p));
+    }
+    fresh->setPlayHead (nullptr);
     p->setPlayHead (nullptr);
     check (bad == 0 && allocations == 0, juce::String (minutes, 0) + " min en " + (track ? "Pista" : "LIVE") + ": salida siempre válida (pico "_u + juce::String (loudest, 2) + "), " + juce::String (allocations) + " reservas en el audio");
     check (sanitized || lastMemory - firstMemory < 15.0, "Memoria estable: " + juce::String (firstMemory, 1) + " a " + juce::String (lastMemory, 1) + " MB");
-    check (lastTime < 1.25 * firstTime, "Sin perder velocidad: " + juce::String (firstTime, 0) + " a " + juce::String (lastTime, 0) + " ciclos por muestra");
+    check (lastTime < 1.25 * firstTime, "Sin perder velocidad: " + juce::String (lastTime, 0) + " ciclos por muestra; una instancia nueva, " + juce::String (firstTime, 0));
     return failures == 0;
 }
 

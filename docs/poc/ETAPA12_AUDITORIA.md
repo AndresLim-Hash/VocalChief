@@ -34,16 +34,21 @@ Marca como dudosas el 21 % de las notas, y ahí están el 63 % de las equivocada
 ## Auditoría
 | Prueba | Resultado |
 |---|---|
-| Batería de host | BATERIA |
-| Sonido con lo nuevo sin tocar, frente a la 0.13.1 (3 voces reales; LIVE, Pista y Pista retocada) | HUELLA |
+| Batería de host | 305 bien, 0 fallos (28-12-2026) |
+| Sonido con lo nuevo sin tocar, frente a la 0.13.1 (3 voces reales; LIVE, Pista y Pista retocada) | idéntico bit a bit |
 | AddressSanitizer, batería completa | ningún error de memoria. Cinco comprobaciones de tiempo no se cumplen, como es normal: va unas diez veces más lento |
-| Dos horas seguidas en LIVE | salida siempre válida, 0 reservas en el audio, 13,9 a 14,5 MB. Velocidad: VELOCIDAD |
-| Dos horas seguidas en Pista | salida siempre válida, 0 reservas en el audio, 140,0 a 140,4 MB (antes de corregir la memoria de la captura) |
-| CPU con 4 voces en LIVE | CPU |
+| Dos horas seguidas en LIVE | salida siempre válida, 0 reservas en el audio, 13,8 a 14,4 MB. Velocidad: 4.071 ciclos por muestra; una instancia recién creada, 4.096 |
+| Dos horas seguidas en Pista | salida siempre válida, 0 reservas en el audio, 33,1 a 30,7 MB. Velocidad: 77,5 ciclos por muestra; una instancia recién creada, 77,0 |
+| CPU con 4 voces en LIVE (máx. 15 % de un núcleo) | 4,3 a 6,7 %; con acordes de oído, 7,6 % |
+| Canción de 4 min con 4 voces en Pista (máx. 60 s) | 14,1 s con el PC libre; cambiar una voz, 5,8 s; retocar una nota, 0,3 s. Con el PC al 100 %, 60 a 75 s |
 | Memoria en Pista (RNF-12: 150 MB) | 28 MB con 16 s de voz; 121 MB mientras captura |
 | Crear el plugin (RNF-13: 1 s) | 8 a 25 ms |
 
 **Las dos horas son de sesión, no de reloj:** el programa de prueba procesa 120 minutos de audio más deprisa que en directo (unos 11 minutos), con bloques de 32 a 2.048 muestras, transporte, saltos, MIDI, todos los controles al azar, guardar y abrir, ventana y capturas. No equivale a dos horas dentro de un DAW. Los cambios de frecuencia de muestreo se prueban aparte.
+
+**Dos pruebas se ajustaron tras fallar con el PC al 100 %** (el plugin no cambió):
+- La espera mínima de Pista pasa a 3 minutos: los cálculos van con prioridad baja a propósito, y con el PC lleno esperan.
+- La velocidad tras dos horas se compara por turnos con una instancia recién creada; antes, con la del principio, y la carga del PC falseaba el resultado (3.065 a 4.275 ciclos en una pasada).
 
 ### Lo que no se ha podido hacer
 - **RTSan** no existe para Windows. En su lugar: contador de reservas en el hilo de audio y revisión de los cerrojos del código. El audio solo hace intentos que no esperan.
